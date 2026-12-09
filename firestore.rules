@@ -1,0 +1,162 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return userExists() && userData().active == true;
+    }
+
+    function isSuperAdmin() {
+      return isActiveUser() && userData().role == 'super_admin';
+    }
+
+    function isBranchManager() {
+      return isActiveUser() && userData().role == 'branch_manager';
+    }
+
+    function userBranchId() {
+      return userData().branchId;
+    }
+
+    function canAccessBranch(branchId) {
+      return isSuperAdmin() || (isActiveUser() && userBranchId() == branchId);
+    }
+
+    // Users collection: strict self-read, branch-team read, Super Admin full control.
+    // Allows initial bootstrap when the user creates their own first profile document,
+    // or Super Admin creates/updates any user profile.
+    match /users/{uid} {
+      allow read: if isSignedIn() && (
+        request.auth.uid == uid ||
+        isSuperAdmin() ||
+        (isActiveUser() && resource.data.branchId == userBranchId())
+      );
+      allow create: if isSignedIn() && (
+        (request.auth.uid == uid && !exists(/databases/$(database)/documents/users/$(uid))) ||
+        isSuperAdmin()
+      );
+      allow update: if isSuperAdmin() || (
+        isActiveUser() &&
+        request.auth.uid == uid &&
+        request.resource.data.role == resource.data.role &&
+        request.resource.data.branchId == resource.data.branchId
+      );
+      allow delete: if isSuperAdmin();
+    }
+
+    match /branches/{branchId} {
+      allow read: if isActiveUser();
+      allow write: if isSuperAdmin();
+    }
+
+    match /settings/{docId} {
+      allow read: if isActiveUser();
+      allow write: if isSuperAdmin();
+    }
+
+    match /employees/{empId} {
+      allow read: if isSuperAdmin() || (isActiveUser() && resource.data.branchId == userBranchId());
+      allow create, delete: if isSuperAdmin();
+      allow update: if isSuperAdmin() || (
+        isActiveUser() &&
+        resource.data.branchId == userBranchId() &&
+        request.resource.data.branchId == resource.data.branchId &&
+        request.resource.data.role == resource.data.role
+      );
+    }
+
+    // Branch-isolated operational collections
+    match /customers/{docId} {
+      allow read: if canAccessBranch(resource.data.branchId);
+      allow create: if canAccessBranch(request.resource.data.branchId);
+      allow update: if canAccessBranch(resource.data.branchId) && canAccessBranch(request.resource.data.branchId);
+      allow delete: if isSuperAdmin() || (isBranchManager() && resource.data.branchId == userBranchId());
+    }
+
+    match /orders/{docId} {
+      allow read: if canAccessBranch(resource.data.branchId);
+      allow create: if canAccessBranch(request.resource.data.branchId);
+      allow update: if canAccessBranch(resource.data.branchId) && canAccessBranch(request.resource.data.branchId);
+      allow delete: if isSuperAdmin() || (isBranchManager() && resource.data.branchId == userBranchId());
+    }
+
+    match /invoices/{docId} {
+      allow read: if canAccessBranch(resource.data.branchId);
+      allow create: if canAccessBranch(request.resource.data.branchId);
+      allow update: if canAccessBranch(resource.data.branchId) && canAccessBranch(request.resource.data.branchId);
+      allow delete: if isSuperAdmin();
+    }
+
+    match /payments/{docId} {
+      allow read: if canAccessBranch(resource.data.branchId);
+      allow create: if canAccessBranch(request.resource.data.branchId);
+      allow update: if canAccessBranch(resource.data.branchId);
+      allow delete: if isSuperAdmin();
+    }
+
+    match /inventory/{docId} {
+      allow read: if canAccessBranch(resource.data.branchId);
+      allow create: if canAccessBranch(request.resource.data.branchId);
+      allow update: if canAccessBranch(resource.data.branchId) && canAccessBranch(request.resource.data.branchId);
+      allow delete: if isSuperAdmin() || (isBranchManager() && resource.data.branchId == userBranchId());
+    }
+
+    match /stock_movements/{docId} {
+      allow read: if canAccessBranch(resource.data.branchId);
+      allow create: if canAccessBranch(request.resource.data.branchId);
+      allow update, delete: if isSuperAdmin();
+    }
+
+    match /stock_transfers/{docId} {
+      allow read: if isSuperAdmin() || (
+        isActiveUser() &&
+        (resource.data.fromBranchId == userBranchId() || resource.data.toBranchId == userBranchId())
+      );
+      allow create: if isSuperAdmin() || (
+        isActiveUser() && request.resource.data.fromBranchId == userBranchId()
+      );
+      allow update: if isSuperAdmin() || (
+        isActiveUser() &&
+        (resource.data.fromBranchId == userBranchId() || resource.data.toBranchId == userBranchId())
+      );
+      allow delete: if isSuperAdmin();
+    }
+
+    match /expenses/{docId} {
+      allow read: if canAccessBranch(resource.data.branchId);
+      allow create: if canAccessBranch(request.resource.data.branchId);
+      allow update: if canAccessBranch(resource.data.branchId) && canAccessBranch(request.resource.data.branchId);
+      allow delete: if isSuperAdmin() || (isBranchManager() && resource.data.branchId == userBranchId());
+    }
+
+    match /notifications/{docId} {
+      allow read: if isSuperAdmin() || (
+        isActiveUser() &&
+        (resource.data.branchId == 'all' || resource.data.branchId == userBranchId())
+      );
+      allow create: if isActiveUser();
+      allow update: if isSuperAdmin() || (
+        isActiveUser() &&
+        (resource.data.branchId == 'all' || resource.data.branchId == userBranchId())
+      );
+      allow delete: if isSuperAdmin();
+    }
+
+    match /activity_logs/{docId} {
+      allow read: if canAccessBranch(resource.data.branchId);
+      allow create: if canAccessBranch(request.resource.data.branchId);
+      allow update, delete: if isSuperAdmin();
+    }
+  }
+}

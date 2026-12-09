@@ -1,0 +1,584 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { CheckCircle2, Search, UserPlus } from 'lucide-react';
+import { AppShell } from '@/components/AppShell';
+import { Button, Card, CardHeader, Input, Select, Textarea } from '@/components/ui';
+import { useAuth } from '@/context/AuthContext';
+import { useData } from '@/context/DataContext';
+import { createOrderWithSideEffects, saveCustomer } from '@/lib/firestore-service';
+import { calculateOrderTotals, formatINR, todayIST } from '@/lib/format';
+import {
+  ORDER_STATUSES,
+  PAYMENT_MODES,
+  SERVICE_CATEGORIES,
+  type OrderStatus,
+  type PaymentMode,
+  type ServiceGroup,
+} from '@/types/erp';
+
+export default function NewOrderPage() {
+  const router = useRouter();
+  const { profile, isSuperAdmin } = useAuth();
+  const { branches, customers, employees, inventory, settings, activeBranchFilter } = useData();
+
+  const initialBranchId = isSuperAdmin
+    ? activeBranchFilter !== 'all'
+      ? activeBranchFilter
+      : branches[0]?.id || 'branch-1'
+    : profile?.branchId || 'branch-1';
+
+  const [branchId, setBranchId] = useState(initialBranchId);
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [selectedCustomerId, setSelectedCustomerId] = useState('');
+  const [quickNewCustomer, setQuickNewCustomer] = useState(false);
+  const [newCust, setNewCust] = useState({
+    name: '',
+    phone: '',
+    companyName: '',
+    email: '',
+    address: '',
+  });
+
+  const [serviceGroup, setServiceGroup] = useState<ServiceGroup>('Printing Services');
+  const [productName, setProductName] = useState<string>(SERVICE_CATEGORIES['Printing Services'][0]);
+  const [quantity, setQuantity] = useState<number>(100);
+  const [unitPrice, setUnitPrice] = useState<number>(2.5);
+  const [discount, setDiscount] = useState<number>(0);
+  const [gstRate, setGstRate] = useState<number>(settings.defaultGstRate ?? 18);
+  const [advancePayment, setAdvancePayment] = useState<number>(0);
+  const [paymentMode, setPaymentMode] = useState<PaymentMode>('UPI');
+
+  const [specifications, setSpecifications] = useState('');
+  const [materialDetails, setMaterialDetails] = useState('350 GSM Art Card Matte');
+  const [printingDetails, setPrintingDetails] = useState('CMYK Digital / Offset');
+  const [designRequirements, setDesignRequirements] = useState('');
+  const [orderDate, setOrderDate] = useState(todayIST(0));
+  const [expectedDeliveryDate, setExpectedDeliveryDate] = useState(todayIST(2));
+  const [assignedEmployeeId, setAssignedEmployeeId] = useState('');
+  const [orderStatus, setOrderStatus] = useState<OrderStatus>('New Order');
+  const [inventoryItemId, setInventoryItemId] = useState('');
+  const [inventoryConsumeQty, setInventoryConsumeQty] = useState<number>(1);
+  const [internalNotes, setInternalNotes] = useState('');
+
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const branchCustomers = useMemo(() => {
+    const list = customers.filter((c) => c.branchId === branchId);
+    const q = customerSearch.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.phone.includes(q) ||
+        c.companyName.toLowerCase().includes(q)
+    );
+  }, [customers, branchId, customerSearch]);
+
+  const branchEmployees = useMemo(
+    () => employees.filter((e) => e.branchId === branchId && e.active),
+    [employees, branchId]
+  );
+
+  const branchInventory = useMemo(
+    () => inventory.filter((i) => i.branchId === branchId),
+    [inventory, branchId]
+  );
+
+  const selectedCustomer = customers.find((c) => c.id === selectedCustomerId);
+
+  const totals = useMemo(
+    () =>
+      calculateOrderTotals({
+        quantity,
+        unitPrice,
+        discount,
+        gstRate,
+        advancePayment,
+      }),
+    [quantity, unitPrice, discount, gstRate, advancePayment]
+  );
+
+  const handleGroupChange = (group: ServiceGroup) => {
+    setServiceGroup(group);
+    const firstProd = SERVICE_CATEGORIES[group][0];
+    setProductName(firstProd);
+    const preset = settings.productPricing?.find((p) => p.productName === firstProd);
+    if (preset) {
+      setUnitPrice(preset.defaultUnitPrice);
+      setMaterialDetails(preset.defaultMaterial);
+    }
+  };
+
+  const handleProductChange = (prod: string) => {
+    setProductName(prod);
+    const preset = settings.productPricing?.find((p) => p.productName === prod);
+    if (preset) {
+      setUnitPrice(preset.defaultUnitPrice);
+      setMaterialDetails(preset.defaultMaterial);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profile) return;
+    setError(null);
+    setSubmitting(true);
+
+    try {
+      const branch = branches.find((b) => b.id === branchId);
+      const branchName = branch?.name || branchId;
+
+      let custId = selectedCustomerId;
+      let custName = selectedCustomer?.name || '';
+      let custPhone = selectedCustomer?.phone || '';
+      let custCompany = selectedCustomer?.companyName || '';
+      let custAddress = selectedCustomer?.address || '';
+
+      if (quickNewCustomer || !custId) {
+        if (!newCust.name.trim() || !newCust.phone.trim()) {
+          throw new Error('Select an existing customer or enter a new customer name & mobile number.');
+        }
+        custId = await saveCustomer({
+          branchId,
+          name: newCust.name.trim(),
+          phone: newCust.phone.trim(),
+          email: newCust.email.trim(),
+          companyName: newCust.companyName.trim(),
+          address: newCust.address.trim(),
+          totalOrders: 0,
+          totalPurchaseAmount: 0,
+          outstandingBalance: 0,
+        });
+        custName = newCust.name.trim();
+        custPhone = newCust.phone.trim();
+        custCompany = newCust.companyName.trim();
+        custAddress = newCust.address.trim();
+      }
+
+      const emp =
+        branchEmployees.find((e) => e.id === assignedEmployeeId) || branchEmployees[0];
+
+      await createOrderWithSideEffects({
+        branchId,
+        branchName,
+        customerId: custId,
+        customerName: custName,
+        customerPhone: custPhone,
+        customerCompany: custCompany,
+        customerAddress: custAddress,
+        serviceGroup,
+        productName,
+        quantity,
+        specifications,
+        materialDetails,
+        printingDetails,
+        designRequirements,
+        unitPrice,
+        discount,
+        gstRate,
+        advancePayment,
+        paymentMode,
+        orderDate,
+        expectedDeliveryDate,
+        assignedEmployeeId: emp?.id || profile.uid,
+        assignedEmployeeName: emp?.name || profile.name,
+        orderStatus,
+        inventoryItemId: inventoryItemId || undefined,
+        inventoryConsumeQty: inventoryItemId ? inventoryConsumeQty : undefined,
+        internalNotes,
+        orderPrefix: settings.orderPrefix || 'ORD',
+        invoicePrefix: settings.invoicePrefix || 'INV',
+        actor: profile,
+      });
+
+      router.push('/orders');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create order');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <AppShell
+      title="Create New Order"
+      subtitle="Fast counter order booking with instant invoice & balance calculation"
+    >
+      <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <div className="space-y-6 lg:col-span-2">
+          {error && (
+            <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-[#DC2626]">
+              {error}
+            </div>
+          )}
+
+          {/* Step 1: Branch & Customer */}
+          <Card>
+            <CardHeader
+              title="1. Customer Details"
+              subtitle="Search by mobile number or name, or add a walk-in customer inline"
+              action={
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setQuickNewCustomer(!quickNewCustomer);
+                    if (!quickNewCustomer) setSelectedCustomerId('');
+                  }}
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  {quickNewCustomer ? 'Select Existing' : 'Quick Add Customer'}
+                </Button>
+              }
+            />
+            <div className="p-5 space-y-4">
+              {isSuperAdmin && (
+                <Select
+                  label="Outlet / Branch"
+                  value={branchId}
+                  onChange={(e) => {
+                    setBranchId(e.target.value);
+                    setSelectedCustomerId('');
+                    setInventoryItemId('');
+                  }}
+                >
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name} ({b.city})
+                    </option>
+                  ))}
+                </Select>
+              )}
+
+              {!quickNewCustomer ? (
+                <div className="space-y-3">
+                  <div className="relative">
+                    <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#64748B]" />
+                    <input
+                      type="text"
+                      value={customerSearch}
+                      onChange={(e) => setCustomerSearch(e.target.value)}
+                      placeholder="Type customer name or 10-digit mobile..."
+                      className="w-full rounded-lg border border-[#E2E8F0] bg-white pl-9 pr-3 py-2 text-sm focus:border-[#2563EB] focus:outline-none"
+                    />
+                  </div>
+                  <Select
+                    label="Select Customer *"
+                    value={selectedCustomerId}
+                    onChange={(e) => setSelectedCustomerId(e.target.value)}
+                    required={!quickNewCustomer}
+                  >
+                    <option value="">-- Choose customer ({branchCustomers.length} found) --</option>
+                    {branchCustomers.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} — {c.phone} {c.companyName ? `(${c.companyName})` : ''}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Input
+                    label="Customer Name *"
+                    value={newCust.name}
+                    onChange={(e) => setNewCust({ ...newCust, name: e.target.value })}
+                    required
+                  />
+                  <Input
+                    label="Mobile Number *"
+                    value={newCust.phone}
+                    onChange={(e) => setNewCust({ ...newCust, phone: e.target.value })}
+                    placeholder="98XXXXXXXX"
+                    required
+                  />
+                  <Input
+                    label="Company Name (Optional)"
+                    value={newCust.companyName}
+                    onChange={(e) => setNewCust({ ...newCust, companyName: e.target.value })}
+                  />
+                  <Input
+                    label="Address / Area"
+                    value={newCust.address}
+                    onChange={(e) => setNewCust({ ...newCust, address: e.target.value })}
+                  />
+                </div>
+              )}
+            </div>
+          </Card>
+
+          {/* Step 2: Product & Printing Specs */}
+          <Card>
+            <CardHeader
+              title="2. Product / Service Specifications"
+              subtitle="Choose service category and item — pricing auto-fills from catalogue"
+            />
+            <div className="p-5 space-y-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Select
+                  label="Service Category *"
+                  value={serviceGroup}
+                  onChange={(e) => handleGroupChange(e.target.value as ServiceGroup)}
+                >
+                  {(Object.keys(SERVICE_CATEGORIES) as ServiceGroup[]).map((group) => (
+                    <option key={group} value={group}>
+                      {group}
+                    </option>
+                  ))}
+                </Select>
+
+                <Select
+                  label="Product / Service *"
+                  value={productName}
+                  onChange={(e) => handleProductChange(e.target.value)}
+                >
+                  {SERVICE_CATEGORIES[serviceGroup].map((prod) => (
+                    <option key={prod} value={prod}>
+                      {prod}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <Input
+                  label="Quantity *"
+                  type="number"
+                  min={1}
+                  value={quantity}
+                  onChange={(e) => setQuantity(Math.max(1, Number(e.target.value)))}
+                  required
+                />
+                <Input
+                  label="Unit Price (₹) *"
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  value={unitPrice}
+                  onChange={(e) => setUnitPrice(Math.max(0, Number(e.target.value)))}
+                  required
+                />
+                <Input
+                  label="Discount (₹)"
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  value={discount}
+                  onChange={(e) => setDiscount(Math.max(0, Number(e.target.value)))}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Input
+                  label="Size / Specifications"
+                  value={specifications}
+                  onChange={(e) => setSpecifications(e.target.value)}
+                  placeholder="e.g. A4 Back-to-Back, 3.5x2 in"
+                />
+                <Input
+                  label="Paper / Material Details"
+                  value={materialDetails}
+                  onChange={(e) => setMaterialDetails(e.target.value)}
+                  placeholder="e.g. 350 GSM Art Card Matte"
+                />
+                <Input
+                  label="Printing Details"
+                  value={printingDetails}
+                  onChange={(e) => setPrintingDetails(e.target.value)}
+                  placeholder="e.g. CMYK Double Side, Gloss Lamination"
+                />
+                <Input
+                  label="Design Requirements"
+                  value={designRequirements}
+                  onChange={(e) => setDesignRequirements(e.target.value)}
+                  placeholder="e.g. Customer artwork on WhatsApp / Needs design"
+                />
+              </div>
+            </div>
+          </Card>
+
+          {/* Step 3: Schedule, Inventory Link & Assignment */}
+          <Card>
+            <CardHeader
+              title="3. Delivery, Staff & Stock Deduction"
+              subtitle="Optionally link raw material to automatically deduct inventory"
+            />
+            <div className="p-5 space-y-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <Input
+                  label="Order Date"
+                  type="date"
+                  value={orderDate}
+                  onChange={(e) => setOrderDate(e.target.value)}
+                  required
+                />
+                <Input
+                  label="Expected Delivery Date *"
+                  type="date"
+                  value={expectedDeliveryDate}
+                  onChange={(e) => setExpectedDeliveryDate(e.target.value)}
+                  required
+                />
+                <Select
+                  label="Initial Order Status"
+                  value={orderStatus}
+                  onChange={(e) => setOrderStatus(e.target.value as OrderStatus)}
+                >
+                  {ORDER_STATUSES.filter((s) => s !== 'Cancelled').map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <Select
+                  label="Assigned Employee"
+                  value={assignedEmployeeId}
+                  onChange={(e) => setAssignedEmployeeId(e.target.value)}
+                >
+                  <option value="">Auto ({branchEmployees[0]?.name || profile?.name})</option>
+                  {branchEmployees.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.name}
+                    </option>
+                  ))}
+                </Select>
+
+                <Select
+                  label="Consume Inventory Item (Optional)"
+                  value={inventoryItemId}
+                  onChange={(e) => setInventoryItemId(e.target.value)}
+                >
+                  <option value="">None (No auto stock deduction)</option>
+                  {branchInventory.map((inv) => (
+                    <option key={inv.id} value={inv.id}>
+                      {inv.name} ({inv.quantity} {inv.unit})
+                    </option>
+                  ))}
+                </Select>
+
+                <Input
+                  label="Stock Qty to Deduct"
+                  type="number"
+                  min={1}
+                  disabled={!inventoryItemId}
+                  value={inventoryConsumeQty}
+                  onChange={(e) => setInventoryConsumeQty(Math.max(1, Number(e.target.value)))}
+                />
+              </div>
+
+              <Textarea
+                label="Internal Notes"
+                rows={2}
+                value={internalNotes}
+                onChange={(e) => setInternalNotes(e.target.value)}
+                placeholder="Instructions for designer or press operator..."
+              />
+            </div>
+          </Card>
+        </div>
+
+        {/* Sticky Billing Summary */}
+        <div className="space-y-4">
+          <Card className="sticky top-20 p-5 space-y-4">
+            <h3 className="text-base font-semibold text-[#1E293B] border-b border-[#E2E8F0] pb-3">
+              Order & Payment Summary
+            </h3>
+
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <Input
+                  label="GST (%)"
+                  type="number"
+                  min={0}
+                  max={28}
+                  value={gstRate}
+                  onChange={(e) => setGstRate(Math.max(0, Number(e.target.value)))}
+                />
+                <Select
+                  label="Payment Mode"
+                  value={paymentMode}
+                  onChange={(e) => setPaymentMode(e.target.value as PaymentMode)}
+                >
+                  {PAYMENT_MODES.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+
+              <Input
+                label="Advance Payment Received (₹)"
+                type="number"
+                step="0.01"
+                min={0}
+                max={totals.totalAmount}
+                value={advancePayment}
+                onChange={(e) => setAdvancePayment(Math.max(0, Number(e.target.value)))}
+              />
+
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="flex-1"
+                  onClick={() => setAdvancePayment(Math.round(totals.totalAmount * 0.5))}
+                >
+                  50% Advance
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="flex-1"
+                  onClick={() => setAdvancePayment(totals.totalAmount)}
+                >
+                  Full Paid
+                </Button>
+              </div>
+            </div>
+
+            <div className="space-y-2 border-t border-[#E2E8F0] pt-3 text-sm">
+              <div className="flex justify-between text-[#64748B]">
+                <span>Subtotal ({quantity} x {formatINR(unitPrice)})</span>
+                <span>{formatINR(totals.subtotal)}</span>
+              </div>
+              <div className="flex justify-between text-[#64748B]">
+                <span>Discount</span>
+                <span>- {formatINR(totals.discount)}</span>
+              </div>
+              <div className="flex justify-between text-[#64748B]">
+                <span>GST ({gstRate}%)</span>
+                <span>{formatINR(totals.gstAmount)}</span>
+              </div>
+              <div className="flex justify-between border-t border-[#E2E8F0] pt-2 text-base font-bold text-[#1E293B]">
+                <span>Total Payable</span>
+                <span>{formatINR(totals.totalAmount)}</span>
+              </div>
+              <div className="flex justify-between text-[#16A34A] text-xs font-medium">
+                <span>Advance Paid</span>
+                <span>{formatINR(totals.advancePayment)}</span>
+              </div>
+              <div className="flex justify-between text-[#DC2626] text-sm font-semibold">
+                <span>Remaining Balance</span>
+                <span>{formatINR(totals.remainingBalance)}</span>
+              </div>
+            </div>
+
+            <Button type="submit" size="lg" className="w-full" disabled={submitting}>
+              <CheckCircle2 className="h-4 w-4" />
+              {submitting ? 'Saving Order...' : 'Save Order & Generate Invoice'}
+            </Button>
+          </Card>
+        </div>
+      </form>
+    </AppShell>
+  );
+}
