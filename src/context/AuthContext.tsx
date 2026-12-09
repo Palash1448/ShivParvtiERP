@@ -11,7 +11,7 @@ import {
 import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { auth, db, isFirebaseConfigured } from '@/lib/firebase';
 import { ensureSuperAdminBootstrap } from '@/lib/firestore-service';
-import type { PermissionKey, UserProfile } from '@/types/erp';
+import { toAuthEmail, type PermissionKey, type UserProfile } from '@/types/erp';
 
 interface AuthContextValue {
   firebaseUser: User | null;
@@ -120,7 +120,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signIn = async (email: string, password: string) => {
     if (!auth) throw new Error('Firebase Auth is not configured.');
     setAuthError(null);
-    await signInWithEmailAndPassword(auth, email.trim(), password);
+    await signInWithEmailAndPassword(auth, toAuthEmail(email), password);
   };
 
   const registerOwner = async (name: string, email: string, password: string) => {

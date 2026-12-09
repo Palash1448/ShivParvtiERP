@@ -12,12 +12,17 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { createUserWithEmailAndPassword, signOut } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  signOut,
+} from 'firebase/auth';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { db, storage, withSecondaryAuth } from './firebase';
 import {
   DEFAULT_ROLE_PERMISSIONS,
   STOCK_DEDUCTING_STATUSES,
+  toAuthEmail,
   type ActivityLog,
   type AppNotification,
   type Branch,
@@ -1008,11 +1013,12 @@ export async function createEmployeeWithLogin(params: {
 }) {
   const firestore = requireDb();
   const now = new Date().toISOString();
+  const authEmail = toAuthEmail(params.email);
   let createdUid = '';
 
   if (params.password && params.password.length >= 6) {
     createdUid = await withSecondaryAuth(async (secAuth) => {
-      const cred = await createUserWithEmailAndPassword(secAuth, params.email, params.password!);
+      const cred = await createUserWithEmailAndPassword(secAuth, authEmail, params.password!);
       const u = cred.user.uid;
       await signOut(secAuth);
       return u;
@@ -1024,7 +1030,7 @@ export async function createEmployeeWithLogin(params: {
     id: empId,
     uid: createdUid || undefined,
     name: params.name,
-    email: params.email,
+    email: authEmail,
     phone: params.phone,
     role: params.role,
     branchId: params.branchId,
@@ -1043,7 +1049,7 @@ export async function createEmployeeWithLogin(params: {
     const profile: UserProfile = {
       uid: createdUid,
       name: params.name,
-      email: params.email,
+      email: authEmail,
       phone: params.phone,
       role: params.role,
       branchId: params.role === 'super_admin' ? null : params.branchId,
@@ -1057,11 +1063,29 @@ export async function createEmployeeWithLogin(params: {
   return empDoc;
 }
 
-export async function updateEmployeeAndProfile(employee: Employee) {
+export async function updateEmployeeAndProfile(employee: Employee, newPassword?: string) {
   const firestore = requireDb();
-  await updateDoc(doc(firestore, 'employees', employee.id), { ...employee });
-  if (employee.uid) {
-    const userRef = doc(firestore, 'users', employee.uid);
+  let linkedUid = employee.uid;
+  const authEmail = toAuthEmail(employee.email);
+
+  if (!linkedUid && newPassword && newPassword.length >= 6) {
+    linkedUid = await withSecondaryAuth(async (secAuth) => {
+      const cred = await createUserWithEmailAndPassword(secAuth, authEmail, newPassword);
+      const u = cred.user.uid;
+      await signOut(secAuth);
+      return u;
+    });
+  }
+
+  const nextEmp: Employee = {
+    ...employee,
+    email: authEmail,
+    ...(linkedUid ? { uid: linkedUid } : {}),
+  };
+  await updateDoc(doc(firestore, 'employees', employee.id), { ...nextEmp });
+
+  if (linkedUid) {
+    const userRef = doc(firestore, 'users', linkedUid);
     const snap = await getDoc(userRef);
     if (snap.exists()) {
       await updateDoc(userRef, {
@@ -1072,8 +1096,142 @@ export async function updateEmployeeAndProfile(employee: Employee) {
         permissions: employee.permissions,
         active: employee.active,
       });
+    } else {
+      const profile: UserProfile = {
+        uid: linkedUid,
+        name: employee.name,
+        email: authEmail,
+        phone: employee.phone,
+        role: employee.role,
+        branchId: employee.role === 'super_admin' ? null : employee.branchId,
+        permissions: employee.permissions,
+        active: employee.active,
+        createdAt: new Date().toISOString(),
+      };
+      await setDoc(userRef, profile);
     }
   }
+}
+
+export async function setBranchLoginCredentials(params: {
+  branch: Branch;
+  loginId: string;
+  password: string;
+  representativeName?: string;
+  actor: UserProfile;
+}) {
+  if (params.actor.role !== 'super_admin') {
+    throw new Error('Only the Super Admin can set branch login credentials.');
+  }
+  const cleanLoginId = params.loginId.trim();
+  const authEmail = toAuthEmail(cleanLoginId);
+  if (!authEmail) {
+    throw new Error('Enter a valid branch login ID or email.');
+  }
+  if (!params.password || params.password.length < 6) {
+    throw new Error('Password must be at least 6 characters.');
+  }
+
+  const firestore = requireDb();
+  const now = new Date().toISOString();
+
+  let createdUid = '';
+  try {
+    createdUid = await withSecondaryAuth(async (secAuth) => {
+      const cred = await createUserWithEmailAndPassword(secAuth, authEmail, params.password);
+      const u = cred.user.uid;
+      await signOut(secAuth);
+      return u;
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('email-already-in-use')) {
+      throw new Error(
+        `Login ID "${cleanLoginId}" is already registered. Enter a new Login ID to replace credentials, or send a password reset email.`
+      );
+    }
+    throw err;
+  }
+
+  if (params.branch.loginUid && params.branch.loginUid !== createdUid) {
+    const oldUserRef = doc(firestore, 'users', params.branch.loginUid);
+    const oldSnap = await getDoc(oldUserRef);
+    if (oldSnap.exists()) {
+      await updateDoc(oldUserRef, { active: false });
+    }
+  }
+
+  const repName =
+    params.representativeName?.trim() ||
+    params.branch.managerName ||
+    `${params.branch.name} Representative`;
+
+  const userProfile: UserProfile = {
+    uid: createdUid,
+    name: repName,
+    email: authEmail,
+    phone: params.branch.phone || '',
+    role: 'branch_manager',
+    branchId: params.branch.id,
+    permissions: DEFAULT_ROLE_PERMISSIONS.branch_manager,
+    active: true,
+    createdAt: now,
+  };
+  await setDoc(doc(firestore, 'users', createdUid), userProfile);
+
+  const empId = uid('emp');
+  const empDoc: Employee = {
+    id: empId,
+    uid: createdUid,
+    name: repName,
+    email: authEmail,
+    phone: params.branch.phone || '',
+    role: 'branch_manager',
+    branchId: params.branch.id,
+    permissions: DEFAULT_ROLE_PERMISSIONS.branch_manager,
+    active: true,
+    joiningDate: todayIST(0),
+    salesHandledCount: 0,
+    totalSalesAmount: 0,
+    lastActiveAt: now,
+    createdAt: now,
+  };
+  await setDoc(doc(firestore, 'employees', empId), empDoc);
+
+  await setDoc(
+    doc(firestore, 'branches', params.branch.id),
+    {
+      ...params.branch,
+      loginId: cleanLoginId,
+      loginEmail: authEmail,
+      loginUid: createdUid,
+    },
+    { merge: true }
+  );
+
+  await logActivity({
+    branchId: params.branch.id,
+    userId: params.actor.uid,
+    userName: params.actor.name,
+    action: 'Set Branch Login',
+    entityType: 'branch',
+    entityId: params.branch.id,
+    details: `Updated branch login ID to ${cleanLoginId}`,
+  });
+
+  return { loginId: cleanLoginId, loginEmail: authEmail, loginUid: createdUid };
+}
+
+export async function sendBranchPasswordReset(loginEmail: string) {
+  const email = toAuthEmail(loginEmail);
+  if (!email || email.endsWith('@branch.shivparvati.in')) {
+    throw new Error(
+      'Password reset emails can only be sent to real email addresses. Set a new Login ID & Password instead.'
+    );
+  }
+  await withSecondaryAuth(async (secAuth) => {
+    await sendPasswordResetEmail(secAuth, email);
+  });
 }
 
 export async function saveBranch(branch: Branch) {
@@ -1084,6 +1242,17 @@ export async function saveBranch(branch: Branch) {
 export async function saveBusinessSettings(settings: BusinessSettings) {
   const firestore = requireDb();
   await setDoc(doc(firestore, 'settings', 'business'), settings, { merge: true });
+}
+
+export async function saveServiceCatalog(productPricing: BusinessSettings['productPricing']) {
+  const firestore = requireDb();
+  const ref = doc(firestore, 'settings', 'business');
+  const snap = await getDoc(ref);
+  if (snap.exists()) {
+    await updateDoc(ref, { productPricing });
+  } else {
+    await setDoc(ref, { ...DEFAULT_SETTINGS, productPricing }, { merge: true });
+  }
 }
 
 export async function ensureSuperAdminBootstrap(userUid: string, email: string, name: string): Promise<UserProfile> {

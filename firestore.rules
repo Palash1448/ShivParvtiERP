@@ -62,7 +62,11 @@ service cloud.firestore {
 
     match /settings/{docId} {
       allow read: if isActiveUser();
-      allow write: if isSuperAdmin();
+      allow create, delete: if isSuperAdmin();
+      allow update: if isSuperAdmin() || (
+        isActiveUser() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['productPricing'])
+      );
     }
 
     match /employees/{empId} {

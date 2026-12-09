@@ -9,6 +9,7 @@ import { useData } from '@/context/DataContext';
 import { exportToExcel } from '@/lib/exports';
 import { saveBusinessSettings, uid } from '@/lib/firestore-service';
 import {
+  getCatalogProductsByGroup,
   ROLE_LABELS,
   SERVICE_CATEGORIES,
   type BusinessSettings,
@@ -325,7 +326,7 @@ export default function SettingsPage() {
                     value={row.productName}
                     onChange={(e) => updatePricingRow(row.id, { productName: e.target.value })}
                   >
-                    {SERVICE_CATEGORIES[row.serviceGroup].map((p) => (
+                    {getCatalogProductsByGroup(form.productPricing, row.serviceGroup).map((p) => (
                       <option key={p} value={p}>
                         {p}
                       </option>

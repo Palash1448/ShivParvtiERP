@@ -101,6 +101,31 @@ export const SERVICE_CATEGORIES = {
 
 export type ServiceGroup = keyof typeof SERVICE_CATEGORIES;
 
+export function getCatalogProductsByGroup(
+  productPricing: ProductPricingConfig[] | undefined,
+  group: ServiceGroup
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const name of SERVICE_CATEGORIES[group]) {
+    const key = name.trim().toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(name);
+    }
+  }
+  for (const item of productPricing || []) {
+    if (item.serviceGroup === group && item.productName.trim()) {
+      const key = item.productName.trim().toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(item.productName.trim());
+      }
+    }
+  }
+  return out;
+}
+
 export const ORDER_STATUSES = [
   'New Order',
   'Design Pending',
@@ -176,8 +201,18 @@ export interface Branch {
   phone: string;
   email: string;
   managerName: string;
+  loginId?: string;
+  loginEmail?: string;
+  loginUid?: string;
   active: boolean;
   createdAt: string;
+}
+
+export function toAuthEmail(loginId: string): string {
+  const clean = loginId.trim();
+  if (!clean || clean.includes('@')) return clean;
+  const slug = clean.toLowerCase().replace(/[^a-z0-9._-]/g, '');
+  return slug ? `${slug}@branch.shivparvati.in` : '';
 }
 
 export interface Employee {

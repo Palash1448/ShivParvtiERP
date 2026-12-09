@@ -152,11 +152,13 @@ NEXT_PUBLIC_FIREBASE_APP_ID=...`}
             )}
 
             <Input
-              label="Email Address"
-              type="email"
+              label={mode === 'login' ? 'Login ID / Email' : 'Owner Email Address'}
+              type={mode === 'login' ? 'text' : 'email'}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="owner@shivparvatiprint.in"
+              placeholder={
+                mode === 'login' ? 'branch-id or user@shivparvatiprint.in' : 'owner@shivparvatiprint.in'
+              }
               required
             />
 
@@ -204,7 +206,7 @@ NEXT_PUBLIC_FIREBASE_APP_ID=...`}
               Role-Based Branch Isolation
             </p>
             <p>
-              Super Admins manage all 3 branches. Branch employees created from the Employees module automatically see only their assigned outlet.
+              Branch login IDs and passwords can only be set by the Super Admin from Branches or Employees.
             </p>
           </div>
         </Card>

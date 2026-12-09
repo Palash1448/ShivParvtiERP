@@ -11,10 +11,12 @@ import {
   ClipboardList,
   CreditCard,
   LayoutDashboard,
+  ListPlus,
   LogOut,
   Menu,
   Package,
   PlusCircle,
+  Printer,
   Receipt,
   Settings,
   UserCheck,
@@ -78,6 +80,8 @@ export function AppShell({
   const superAdminNav: NavItem[] = [
     { label: 'Overview', href: '/', icon: LayoutDashboard },
     { label: 'Branches', href: '/branches', icon: Building2 },
+    { label: 'Give Service', href: '/services/give', icon: Printer },
+    { label: 'Add Services', href: '/services', icon: ListPlus },
     { label: 'Orders', href: '/orders', icon: ClipboardList },
     { label: 'Customers', href: '/customers', icon: Users },
     { label: 'Inventory', href: '/inventory', icon: Package },
@@ -92,6 +96,8 @@ export function AppShell({
 
   const branchNav: NavItem[] = [
     { label: 'Dashboard', href: '/', icon: LayoutDashboard },
+    { label: 'Give Service', href: '/services/give', icon: Printer },
+    { label: 'Add Services', href: '/services', icon: ListPlus },
     { label: 'New Order', href: '/orders/new', icon: PlusCircle },
     { label: 'All Orders', href: '/orders', icon: ClipboardList },
     { label: 'Customers', href: '/customers', icon: Users },
@@ -142,7 +148,9 @@ export function AppShell({
             item.href === '/'
               ? pathname === '/'
               : pathname === item.href ||
-                (item.href !== '/orders' && pathname.startsWith(item.href));
+                (item.href !== '/orders' &&
+                  item.href !== '/services' &&
+                  pathname.startsWith(item.href));
           const Icon = item.icon;
           return (
             <Link

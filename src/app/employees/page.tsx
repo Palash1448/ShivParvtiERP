@@ -130,16 +130,19 @@ export default function EmployeesPage() {
     setErr(null);
     try {
       if (editing) {
-        await updateEmployeeAndProfile({
-          ...editing,
-          name: form.name.trim(),
-          phone: form.phone.trim(),
-          role: form.role,
-          branchId: form.branchId,
-          joiningDate: form.joiningDate,
-          active: form.active,
-          permissions: form.permissions,
-        });
+        await updateEmployeeAndProfile(
+          {
+            ...editing,
+            name: form.name.trim(),
+            phone: form.phone.trim(),
+            role: form.role,
+            branchId: form.branchId,
+            joiningDate: form.joiningDate,
+            active: form.active,
+            permissions: form.permissions,
+          },
+          form.password.trim() || undefined
+        );
       } else {
         await createEmployeeWithLogin({
           name: form.name.trim(),
@@ -337,21 +340,22 @@ export default function EmployeesPage() {
           </div>
           <div className="grid grid-cols-2 gap-3">
             <Input
-              label="Email (Login ID) *"
-              type="email"
+              label="Login ID / Email *"
+              type="text"
               disabled={Boolean(editing)}
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
+              placeholder="branch-id or staff@shivparvatiprint.in"
               required
             />
-            {!editing ? (
+            {!editing || !editing.uid ? (
               <Input
-                label="Login Password (min 6 chars)"
+                label={editing ? 'Set Login Password (min 6 chars)' : 'Login Password (min 6 chars)'}
                 type="password"
                 minLength={6}
                 value={form.password}
                 onChange={(e) => setForm({ ...form, password: e.target.value })}
-                placeholder="Creates Firebase Auth account"
+                placeholder="Creates branch login account"
               />
             ) : (
               <Input

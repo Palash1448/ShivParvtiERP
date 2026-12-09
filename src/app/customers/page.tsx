@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Edit3, Eye, Plus, Search } from 'lucide-react';
+import Link from 'next/link';
+import { Edit3, Eye, Plus, Printer, Search } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import {
   Badge,
@@ -132,14 +133,14 @@ export default function CustomersPage() {
       subtitle="Quickly look up customers by name or mobile number and check balances"
       actions={
         <Button size="sm" onClick={() => openModal()}>
-          <Plus className="h-4 w-4" />
+          <Plus className="size-4" />
           Add Customer
         </Button>
       }
     >
       <Card className="p-4">
         <div className="relative">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#64748B]" />
+          <Search className="absolute left-3 top-2.5 size-4 text-[#64748B]" />
           <input
             type="text"
             value={search}
@@ -187,7 +188,7 @@ export default function CustomersPage() {
                     <tr key={c.id} className="hover:bg-[#F8FAFC]">
                       <td className="px-4 py-3 font-medium text-[#1E293B]">
                         {c.name}
-                        <p className="text-xs font-normal text-[#64748B] truncate max-w-[200px]">
+                        <p className="text-xs font-normal text-[#64748B] truncate max-w-50">
                           {c.address || '—'}
                         </p>
                       </td>
@@ -220,7 +221,7 @@ export default function CustomersPage() {
                             onClick={() => setInspectCust(c)}
                             title="History"
                           >
-                            <Eye className="h-4 w-4" />
+                            <Eye className="size-4" />
                           </Button>
                           <Button
                             size="sm"
@@ -228,7 +229,7 @@ export default function CustomersPage() {
                             onClick={() => openModal(c)}
                             title="Edit"
                           >
-                            <Edit3 className="h-4 w-4" />
+                            <Edit3 className="size-4" />
                           </Button>
                         </div>
                       </td>
@@ -397,6 +398,14 @@ export default function CustomersPage() {
                   ))
                 )}
               </div>
+            </div>
+            <div className="flex justify-end">
+              <Link href={`/services/give?customerId=${encodeURIComponent(inspectCust.id)}`}>
+                <Button size="sm">
+                  <Printer className="size-4" />
+                  Give Service to Customer
+                </Button>
+              </Link>
             </div>
           </div>
         )}

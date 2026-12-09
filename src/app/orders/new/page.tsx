@@ -10,6 +10,7 @@ import { useData } from '@/context/DataContext';
 import { createOrderWithSideEffects, saveCustomer } from '@/lib/firestore-service';
 import { calculateOrderTotals, formatINR, todayIST } from '@/lib/format';
 import {
+  getCatalogProductsByGroup,
   ORDER_STATUSES,
   PAYMENT_MODES,
   SERVICE_CATEGORIES,
@@ -103,7 +104,7 @@ export default function NewOrderPage() {
 
   const handleGroupChange = (group: ServiceGroup) => {
     setServiceGroup(group);
-    const firstProd = SERVICE_CATEGORIES[group][0];
+    const firstProd = getCatalogProductsByGroup(settings.productPricing, group)[0];
     setProductName(firstProd);
     const preset = settings.productPricing?.find((p) => p.productName === firstProd);
     if (preset) {
@@ -335,7 +336,7 @@ export default function NewOrderPage() {
                   value={productName}
                   onChange={(e) => handleProductChange(e.target.value)}
                 >
-                  {SERVICE_CATEGORIES[serviceGroup].map((prod) => (
+                  {getCatalogProductsByGroup(settings.productPricing, serviceGroup).map((prod) => (
                     <option key={prod} value={prod}>
                       {prod}
                     </option>
