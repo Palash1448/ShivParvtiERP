@@ -440,15 +440,27 @@ export default function BillingPage() {
                 </tr>
               </thead>
               <tbody>
-                <tr>
-                  <td className="p-2.5 font-medium">{previewInvoice.productName}</td>
-                  <td className="p-2.5 text-[#64748B]">{previewInvoice.serviceGroup}</td>
-                  <td className="p-2.5">{previewInvoice.quantity}</td>
-                  <td className="p-2.5">{formatINR(previewInvoice.unitPrice)}</td>
-                  <td className="p-2.5 text-right font-medium">
-                    {formatINR(previewInvoice.subtotal)}
-                  </td>
-                </tr>
+                {previewInvoice.items && previewInvoice.items.length > 0 ? (
+                  previewInvoice.items.map((item) => (
+                    <tr key={item.id} className="border-t border-[#E2E8F0]">
+                      <td className="p-2.5 font-medium">{item.productName}</td>
+                      <td className="p-2.5 text-[#64748B]">{item.serviceGroup}</td>
+                      <td className="p-2.5">{item.quantity}</td>
+                      <td className="p-2.5">{formatINR(item.unitPrice)}</td>
+                      <td className="p-2.5 text-right font-medium">{formatINR(item.lineTotal)}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td className="p-2.5 font-medium">{previewInvoice.productName}</td>
+                    <td className="p-2.5 text-[#64748B]">{previewInvoice.serviceGroup}</td>
+                    <td className="p-2.5">{previewInvoice.quantity}</td>
+                    <td className="p-2.5">{formatINR(previewInvoice.unitPrice)}</td>
+                    <td className="p-2.5 text-right font-medium">
+                      {formatINR(previewInvoice.subtotal)}
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
 
@@ -457,10 +469,12 @@ export default function BillingPage() {
                 <span className="text-[#64748B]">Discount</span>
                 <span>- {formatINR(previewInvoice.discount)}</span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-[#64748B]">GST ({previewInvoice.gstRate}%)</span>
-                <span>{formatINR(previewInvoice.gstAmount)}</span>
-              </div>
+              {(previewInvoice.gstAmount > 0 || previewInvoice.gstRate > 0) && (
+                <div className="flex justify-between">
+                  <span className="text-[#64748B]">GST ({previewInvoice.gstRate}%)</span>
+                  <span>{formatINR(previewInvoice.gstAmount)}</span>
+                </div>
+              )}
               <div className="flex justify-between border-t border-[#E2E8F0] pt-1.5 text-sm font-bold">
                 <span>Total</span>
                 <span>{formatINR(previewInvoice.totalAmount)}</span>

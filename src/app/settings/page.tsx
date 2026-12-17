@@ -201,10 +201,26 @@ export default function SettingsPage() {
                 type="number"
                 min={0}
                 max={28}
+                disabled={!form.gstEnabled}
                 value={form.defaultGstRate}
                 onChange={(e) => setForm({ ...form, defaultGstRate: Number(e.target.value) })}
               />
             </div>
+
+            <label className="flex items-center gap-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-xs font-medium text-[#1E293B] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(form.gstEnabled)}
+                onChange={(e) => setForm({ ...form, gstEnabled: e.target.checked })}
+                className="size-4 rounded"
+              />
+              <span>
+                Include GST across all branches{' '}
+                <span className="font-normal text-[#64748B]">
+                  ({form.gstEnabled ? `Active at ${form.defaultGstRate}%` : 'Currently OFF for all branches'})
+                </span>
+              </span>
+            </label>
 
             <Input
               label="Registered Office Address"

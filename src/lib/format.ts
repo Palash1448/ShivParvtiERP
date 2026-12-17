@@ -72,13 +72,17 @@ export function derivePaymentStatus(totalAmount: number, paidAmount: number): Pa
 export function calculateOrderTotals(params: {
   quantity: number;
   unitPrice: number;
+  subtotalOverride?: number;
   discount: number;
   gstRate: number;
   advancePayment: number;
 }) {
   const quantity = Math.max(1, Number(params.quantity) || 1);
   const unitPrice = Math.max(0, Number(params.unitPrice) || 0);
-  const rawSubtotal = Math.round(quantity * unitPrice * 100) / 100;
+  const rawSubtotal =
+    params.subtotalOverride !== undefined
+      ? Math.max(0, Math.round(params.subtotalOverride * 100) / 100)
+      : Math.round(quantity * unitPrice * 100) / 100;
   const discount = Math.min(rawSubtotal, Math.max(0, Number(params.discount) || 0));
   const taxable = Math.max(0, Math.round((rawSubtotal - discount) * 100) / 100);
   const gstRate = Math.max(0, Number(params.gstRate) || 0);

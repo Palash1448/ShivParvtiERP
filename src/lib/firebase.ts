@@ -15,6 +15,7 @@ function createFirestore(app: FirebaseApp): Firestore {
   try {
     return initializeFirestore(app, {
       experimentalAutoDetectLongPolling: true,
+      ignoreUndefinedProperties: true,
     });
   } catch {
     return getFirestore(app);

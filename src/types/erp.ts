@@ -313,6 +313,18 @@ export interface StockTransfer {
   completedAt?: string;
 }
 
+export interface OrderLineItem {
+  id: string;
+  serviceGroup: ServiceGroup;
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+  specifications?: string;
+  materialDetails?: string;
+  printingDetails?: string;
+}
+
 export interface Order {
   id: string;
   orderNumber: string;
@@ -322,6 +334,9 @@ export interface Order {
   customerName: string;
   customerPhone: string;
   customerCompany?: string;
+  customerAddress?: string;
+  billed?: boolean;
+  items?: OrderLineItem[];
   serviceGroup: ServiceGroup;
   productCategory: string;
   productName: string;
@@ -369,6 +384,7 @@ export interface Invoice {
   customerAddress?: string;
   productName: string;
   serviceGroup: string;
+  items?: OrderLineItem[];
   quantity: number;
   unitPrice: number;
   subtotal: number;
@@ -441,6 +457,8 @@ export interface AppNotification {
 
 export interface ProductPricingConfig {
   id: string;
+  code?: string;
+  category?: string;
   serviceGroup: ServiceGroup;
   productName: string;
   defaultUnitPrice: number;
@@ -455,6 +473,7 @@ export interface BusinessSettings {
   email: string;
   address: string;
   gstin: string;
+  gstEnabled?: boolean;
   defaultGstRate: number;
   invoicePrefix: string;
   orderPrefix: string;
@@ -463,6 +482,7 @@ export interface BusinessSettings {
   highExpenseThreshold: number;
   lowStockAlertsEnabled: boolean;
   deliveryReminderDays: number;
+  rateCardVersion?: number;
   productPricing: ProductPricingConfig[];
 }
 

@@ -65,7 +65,7 @@ service cloud.firestore {
       allow create, delete: if isSuperAdmin();
       allow update: if isSuperAdmin() || (
         isActiveUser() &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['productPricing'])
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['productPricing', 'rateCardVersion'])
       );
     }
 

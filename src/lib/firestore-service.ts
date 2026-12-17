@@ -15,7 +15,9 @@ import {
 import {
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signOut,
+  updatePassword,
 } from 'firebase/auth';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { db, storage, withSecondaryAuth } from './firebase';
@@ -33,6 +35,7 @@ import {
   type InventoryItem,
   type Invoice,
   type Order,
+  type OrderLineItem,
   type OrderStatus,
   type Payment,
   type PaymentMode,
@@ -471,6 +474,367 @@ export async function createOrderWithSideEffects(input: CreateOrderInput) {
   });
 
   return { orderId, orderNumber, invoiceId, invoiceNumber };
+}
+
+export function getJobItems(job: Order): OrderLineItem[] {
+  if (job.items && job.items.length > 0) return job.items;
+  return [
+    {
+      id: `${job.id}-1`,
+      serviceGroup: job.serviceGroup,
+      productName: job.productName,
+      quantity: job.quantity,
+      unitPrice: job.unitPrice,
+      lineTotal: Math.round(job.quantity * job.unitPrice * 100) / 100,
+      specifications: job.specifications,
+      materialDetails: job.materialDetails,
+      printingDetails: job.printingDetails,
+    },
+  ];
+}
+
+function summarizeJobItems(items: OrderLineItem[]) {
+  const first = items[0];
+  const totalQty = items.reduce((s, i) => s + Math.max(1, Number(i.quantity) || 1), 0);
+  const subtotal = Math.round(items.reduce((s, i) => s + i.lineTotal, 0) * 100) / 100;
+  const productName =
+    items.length === 1 ? first.productName : `${first.productName} (+${items.length - 1} more)`;
+  const unitPrice = items.length === 1 ? first.unitPrice : Math.round((subtotal / totalQty) * 100) / 100;
+  const specifications = items
+    .map((i) => `${i.productName} × ${i.quantity}${i.specifications ? ` (${i.specifications})` : ''}`)
+    .join('; ');
+  return { first, totalQty, subtotal, productName, unitPrice, specifications };
+}
+
+export async function createOpenJob(input: {
+  branchId: string;
+  branchName: string;
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  customerCompany?: string;
+  customerAddress?: string;
+  item: OrderLineItem;
+  discount: number;
+  gstRate: number;
+  assignedEmployeeId: string;
+  assignedEmployeeName: string;
+  inventoryItemId?: string;
+  inventoryConsumeQty?: number;
+  internalNotes: string;
+  orderPrefix: string;
+  actor: UserProfile;
+}) {
+  const firestore = requireDb();
+  const now = new Date().toISOString();
+  const today = todayIST(0);
+  const stamp = today.replace(/-/g, '').slice(2);
+  const rand = String(Math.floor(100 + Math.random() * 900));
+  const orderId = uid('job');
+  const orderNumber = `${input.orderPrefix || 'ORD'}-${stamp}-${rand}`;
+
+  const items = [input.item];
+  const summary = summarizeJobItems(items);
+  const totals = calculateOrderTotals({
+    quantity: summary.totalQty,
+    unitPrice: summary.unitPrice,
+    subtotalOverride: summary.subtotal,
+    discount: input.discount,
+    gstRate: input.gstRate,
+    advancePayment: 0,
+  });
+
+  const jobDoc: Order = {
+    id: orderId,
+    orderNumber,
+    branchId: input.branchId,
+    branchName: input.branchName,
+    customerId: input.customerId,
+    customerName: input.customerName,
+    customerPhone: input.customerPhone,
+    customerCompany: input.customerCompany || '',
+    customerAddress: input.customerAddress || '',
+    billed: false,
+    items,
+    serviceGroup: input.item.serviceGroup,
+    productCategory: input.item.serviceGroup,
+    productName: summary.productName,
+    quantity: summary.totalQty,
+    specifications: summary.specifications,
+    materialDetails: input.item.materialDetails || '',
+    printingDetails: input.item.printingDetails || '',
+    designRequirements: '',
+    unitPrice: summary.unitPrice,
+    discount: totals.discount,
+    gstRate: totals.gstRate,
+    gstAmount: totals.gstAmount,
+    subtotal: totals.subtotal,
+    totalAmount: totals.totalAmount,
+    advancePayment: 0,
+    paidAmount: 0,
+    remainingBalance: totals.totalAmount,
+    paymentStatus: 'unpaid',
+    orderStatus: 'Processing',
+    orderDate: today,
+    expectedDeliveryDate: today,
+    assignedEmployeeId: input.assignedEmployeeId,
+    assignedEmployeeName: input.assignedEmployeeName,
+    inventoryItemId: input.inventoryItemId || '',
+    inventoryConsumeQty: Number(input.inventoryConsumeQty) || 0,
+    stockDeducted: false,
+    internalNotes: input.internalNotes,
+    createdById: input.actor.uid,
+    createdByName: input.actor.name,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await setDoc(doc(firestore, 'orders', orderId), jobDoc);
+  return { orderId, orderNumber, job: jobDoc };
+}
+
+export async function updateOpenJobItems(params: {
+  job: Order;
+  items: OrderLineItem[];
+  discount: number;
+  gstRate: number;
+}) {
+  const firestore = requireDb();
+  if (params.items.length === 0) {
+    throw new Error('Job must have at least one item.');
+  }
+  const now = new Date().toISOString();
+  const summary = summarizeJobItems(params.items);
+  const totals = calculateOrderTotals({
+    quantity: summary.totalQty,
+    unitPrice: summary.unitPrice,
+    subtotalOverride: summary.subtotal,
+    discount: params.discount,
+    gstRate: params.gstRate,
+    advancePayment: 0,
+  });
+
+  await updateDoc(doc(firestore, 'orders', params.job.id), {
+    items: params.items,
+    serviceGroup: summary.first.serviceGroup,
+    productCategory: summary.first.serviceGroup,
+    productName: summary.productName,
+    quantity: summary.totalQty,
+    specifications: summary.specifications,
+    unitPrice: summary.unitPrice,
+    discount: totals.discount,
+    gstRate: totals.gstRate,
+    gstAmount: totals.gstAmount,
+    subtotal: totals.subtotal,
+    totalAmount: totals.totalAmount,
+    remainingBalance: totals.totalAmount,
+    updatedAt: now,
+  });
+}
+
+export async function createBillForJob(params: {
+  job: Order;
+  discount: number;
+  gstRate: number;
+  paidAmount: number;
+  paymentMode: PaymentMode;
+  orderStatus: OrderStatus;
+  invoicePrefix: string;
+  actor: UserProfile;
+}) {
+  const firestore = requireDb();
+  const now = new Date().toISOString();
+  const today = todayIST(0);
+  const stamp = today.replace(/-/g, '').slice(2);
+  const rand = String(Math.floor(100 + Math.random() * 900));
+  const invoiceId = uid('invdoc');
+  const invoiceNumber = `${params.invoicePrefix || 'INV'}-${stamp}-${rand}`;
+
+  const items = getJobItems(params.job);
+  const summary = summarizeJobItems(items);
+  const totals = calculateOrderTotals({
+    quantity: summary.totalQty,
+    unitPrice: summary.unitPrice,
+    subtotalOverride: summary.subtotal,
+    discount: params.discount,
+    gstRate: params.gstRate,
+    advancePayment: params.paidAmount,
+  });
+
+  const shouldDeduct =
+    !params.job.stockDeducted &&
+    Boolean(params.job.inventoryItemId) &&
+    Number(params.job.inventoryConsumeQty) > 0 &&
+    STOCK_DEDUCTING_STATUSES.includes(params.orderStatus);
+
+  await runTransaction(firestore, async (tx) => {
+    const jobRef = doc(firestore, 'orders', params.job.id);
+    const custRef = doc(firestore, 'customers', params.job.customerId);
+    const custSnap = await tx.get(custRef);
+
+    let invRef = null;
+    let invSnap = null;
+    if (shouldDeduct && params.job.inventoryItemId) {
+      invRef = doc(firestore, 'inventory', params.job.inventoryItemId);
+      invSnap = await tx.get(invRef);
+    }
+
+    const empRef = params.job.assignedEmployeeId
+      ? doc(firestore, 'employees', params.job.assignedEmployeeId)
+      : null;
+    const empSnap = empRef ? await tx.get(empRef) : null;
+
+    tx.update(jobRef, {
+      billed: true,
+      items,
+      productName: summary.productName,
+      quantity: summary.totalQty,
+      specifications: summary.specifications,
+      unitPrice: summary.unitPrice,
+      discount: totals.discount,
+      gstRate: totals.gstRate,
+      gstAmount: totals.gstAmount,
+      subtotal: totals.subtotal,
+      totalAmount: totals.totalAmount,
+      advancePayment: totals.advancePayment,
+      paidAmount: totals.paidAmount,
+      remainingBalance: totals.remainingBalance,
+      paymentStatus: totals.paymentStatus,
+      orderStatus: params.orderStatus,
+      stockDeducted: params.job.stockDeducted || (shouldDeduct && Boolean(invSnap?.exists())),
+      updatedAt: now,
+    });
+
+    const invoiceDoc: Invoice = {
+      id: invoiceId,
+      invoiceNumber,
+      orderId: params.job.id,
+      orderNumber: params.job.orderNumber,
+      branchId: params.job.branchId,
+      branchName: params.job.branchName,
+      customerId: params.job.customerId,
+      customerName: params.job.customerName,
+      customerPhone: params.job.customerPhone,
+      customerCompany: params.job.customerCompany || '',
+      customerAddress: params.job.customerAddress || '',
+      productName: summary.productName,
+      serviceGroup: summary.first.serviceGroup,
+      items,
+      quantity: summary.totalQty,
+      unitPrice: summary.unitPrice,
+      subtotal: totals.subtotal,
+      discount: totals.discount,
+      gstRate: totals.gstRate,
+      gstAmount: totals.gstAmount,
+      totalAmount: totals.totalAmount,
+      paidAmount: totals.paidAmount,
+      remainingBalance: totals.remainingBalance,
+      paymentStatus: totals.paymentStatus,
+      issuedAt: today,
+      createdByName: params.actor.name,
+    };
+    tx.set(doc(firestore, 'invoices', invoiceId), invoiceDoc);
+
+    if (totals.paidAmount > 0) {
+      const paymentId = uid('pay');
+      const paymentDoc: Payment = {
+        id: paymentId,
+        branchId: params.job.branchId,
+        orderId: params.job.id,
+        orderNumber: params.job.orderNumber,
+        invoiceId,
+        invoiceNumber,
+        customerId: params.job.customerId,
+        customerName: params.job.customerName,
+        amount: totals.paidAmount,
+        mode: params.paymentMode,
+        referenceNo: '',
+        notes: 'Payment at bill creation',
+        receivedById: params.actor.uid,
+        receivedByName: params.actor.name,
+        paidAt: now,
+      };
+      tx.set(doc(firestore, 'payments', paymentId), paymentDoc);
+    }
+
+    if (custSnap.exists()) {
+      const c = custSnap.data() as Customer;
+      tx.update(custRef, {
+        totalOrders: (c.totalOrders || 0) + 1,
+        totalPurchaseAmount:
+          Math.round(((c.totalPurchaseAmount || 0) + totals.totalAmount) * 100) / 100,
+        outstandingBalance:
+          Math.round(((c.outstandingBalance || 0) + totals.remainingBalance) * 100) / 100,
+        updatedAt: now,
+      });
+    }
+
+    if (empRef && empSnap?.exists()) {
+      const emp = empSnap.data() as Employee;
+      tx.update(empRef, {
+        salesHandledCount: (emp.salesHandledCount || 0) + 1,
+        totalSalesAmount:
+          Math.round(((emp.totalSalesAmount || 0) + totals.totalAmount) * 100) / 100,
+        lastActiveAt: now,
+      });
+    }
+
+    if (shouldDeduct && invRef && invSnap?.exists()) {
+      const inv = invSnap.data() as InventoryItem;
+      const consumeQty = Number(params.job.inventoryConsumeQty) || 0;
+      const newQty = Math.max(0, inv.quantity - consumeQty);
+      tx.update(invRef, {
+        quantity: newQty,
+        updatedAt: now,
+        updatedBy: params.actor.name,
+      });
+      const movId = uid('sm');
+      const movement: StockMovement = {
+        id: movId,
+        branchId: params.job.branchId,
+        inventoryId: inv.id,
+        itemName: inv.name,
+        sku: inv.sku,
+        type: 'order_deduction',
+        quantityDelta: -consumeQty,
+        previousQty: inv.quantity,
+        newQty,
+        referenceId: params.job.orderNumber,
+        note: `Auto-deducted for ${params.job.orderNumber}`,
+        performedById: params.actor.uid,
+        performedByName: params.actor.name,
+        createdAt: now,
+      };
+      tx.set(doc(firestore, 'stock_movements', movId), movement);
+    }
+  });
+
+  await createNotification({
+    branchId: params.job.branchId,
+    targetRole: 'all',
+    type: 'new_order',
+    title: `Bill ${invoiceNumber} Created`,
+    message: `${params.job.customerName} billed ${items.length} item(s) (${params.job.orderNumber}).`,
+    link: '/billing',
+  });
+
+  await logActivity({
+    branchId: params.job.branchId,
+    userId: params.actor.uid,
+    userName: params.actor.name,
+    action: 'Created Bill',
+    entityType: 'invoice',
+    entityId: invoiceNumber,
+    details: `${params.job.orderNumber} (${items.length} items) · ₹${totals.totalAmount}`,
+  });
+
+  return {
+    orderId: params.job.id,
+    orderNumber: params.job.orderNumber,
+    invoiceId,
+    invoiceNumber,
+    totalAmount: totals.totalAmount,
+  };
 }
 
 export async function updateOrderStatus(order: Order, nextStatus: OrderStatus, actor: UserProfile) {
@@ -1028,7 +1392,7 @@ export async function createEmployeeWithLogin(params: {
   const empId = uid('emp');
   const empDoc: Employee = {
     id: empId,
-    uid: createdUid || undefined,
+    ...(createdUid ? { uid: createdUid } : {}),
     name: params.name,
     email: authEmail,
     phone: params.phone,
@@ -1222,6 +1586,54 @@ export async function setBranchLoginCredentials(params: {
   return { loginId: cleanLoginId, loginEmail: authEmail, loginUid: createdUid };
 }
 
+export async function updateBranchLoginPassword(params: {
+  branch: Branch;
+  currentPassword: string;
+  newPassword: string;
+  actor: UserProfile;
+}) {
+  if (params.actor.role !== 'super_admin') {
+    throw new Error('Only the Super Admin can update branch passwords.');
+  }
+  const email = params.branch.loginEmail || toAuthEmail(params.branch.loginId || '');
+  if (!email) {
+    throw new Error('No branch login ID is configured yet. Set a Login ID & Password first.');
+  }
+  if (!params.currentPassword) {
+    throw new Error('Enter the current branch password.');
+  }
+  if (!params.newPassword || params.newPassword.length < 6) {
+    throw new Error('New password must be at least 6 characters.');
+  }
+
+  await withSecondaryAuth(async (secAuth) => {
+    try {
+      const cred = await signInWithEmailAndPassword(secAuth, email, params.currentPassword);
+      await updatePassword(cred.user, params.newPassword);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('invalid-credential') || msg.includes('wrong-password')) {
+        throw new Error(
+          'Current password is incorrect. If forgotten, use "Replace Login ID & Password" instead.'
+        );
+      }
+      throw err;
+    } finally {
+      await signOut(secAuth).catch(() => {});
+    }
+  });
+
+  await logActivity({
+    branchId: params.branch.id,
+    userId: params.actor.uid,
+    userName: params.actor.name,
+    action: 'Updated Branch Password',
+    entityType: 'branch',
+    entityId: params.branch.id,
+    details: `Password updated for ${params.branch.loginId || email}`,
+  });
+}
+
 export async function sendBranchPasswordReset(loginEmail: string) {
   const email = toAuthEmail(loginEmail);
   if (!email || email.endsWith('@branch.shivparvati.in')) {
@@ -1241,7 +1653,11 @@ export async function saveBranch(branch: Branch) {
 
 export async function saveBusinessSettings(settings: BusinessSettings) {
   const firestore = requireDb();
-  await setDoc(doc(firestore, 'settings', 'business'), settings, { merge: true });
+  await setDoc(
+    doc(firestore, 'settings', 'business'),
+    { ...settings, rateCardVersion: 2 },
+    { merge: true }
+  );
 }
 
 export async function saveServiceCatalog(productPricing: BusinessSettings['productPricing']) {
@@ -1249,9 +1665,9 @@ export async function saveServiceCatalog(productPricing: BusinessSettings['produ
   const ref = doc(firestore, 'settings', 'business');
   const snap = await getDoc(ref);
   if (snap.exists()) {
-    await updateDoc(ref, { productPricing });
+    await updateDoc(ref, { productPricing, rateCardVersion: 2 });
   } else {
-    await setDoc(ref, { ...DEFAULT_SETTINGS, productPricing }, { merge: true });
+    await setDoc(ref, { ...DEFAULT_SETTINGS, productPricing, rateCardVersion: 2 }, { merge: true });
   }
 }
 

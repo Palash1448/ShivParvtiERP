@@ -7,7 +7,12 @@ import { AppShell } from '@/components/AppShell';
 import { Button, Card, CardHeader, Input, Select, Textarea } from '@/components/ui';
 import { useAuth } from '@/context/AuthContext';
 import { useData } from '@/context/DataContext';
-import { createOrderWithSideEffects, saveCustomer } from '@/lib/firestore-service';
+import {
+  createOpenJob,
+  createOrderWithSideEffects,
+  saveCustomer,
+  uid,
+} from '@/lib/firestore-service';
 import { calculateOrderTotals, formatINR, todayIST } from '@/lib/format';
 import {
   getCatalogProductsByGroup,
@@ -45,9 +50,13 @@ export default function NewOrderPage() {
   const [serviceGroup, setServiceGroup] = useState<ServiceGroup>('Printing Services');
   const [productName, setProductName] = useState<string>(SERVICE_CATEGORIES['Printing Services'][0]);
   const [quantity, setQuantity] = useState<number>(100);
+  const [printSide, setPrintSide] = useState<'single' | 'both'>('single');
   const [unitPrice, setUnitPrice] = useState<number>(2.5);
   const [discount, setDiscount] = useState<number>(0);
-  const [gstRate, setGstRate] = useState<number>(settings.defaultGstRate ?? 18);
+  const [customGstRate, setCustomGstRate] = useState<number | null>(null);
+  const effectiveGstRate = settings.gstEnabled
+    ? (customGstRate ?? settings.defaultGstRate ?? 18)
+    : 0;
   const [advancePayment, setAdvancePayment] = useState<number>(0);
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('UPI');
 
@@ -96,10 +105,10 @@ export default function NewOrderPage() {
         quantity,
         unitPrice,
         discount,
-        gstRate,
+        gstRate: effectiveGstRate,
         advancePayment,
       }),
-    [quantity, unitPrice, discount, gstRate, advancePayment]
+    [quantity, unitPrice, discount, effectiveGstRate, advancePayment]
   );
 
   const handleGroupChange = (group: ServiceGroup) => {
@@ -122,8 +131,7 @@ export default function NewOrderPage() {
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitOrder = async (mode: 'job' | 'direct_bill') => {
     if (!profile) return;
     setError(null);
     setSubmitting(true);
@@ -138,69 +146,116 @@ export default function NewOrderPage() {
       let custCompany = selectedCustomer?.companyName || '';
       let custAddress = selectedCustomer?.address || '';
 
-      if (quickNewCustomer || !custId) {
-        if (!newCust.name.trim() || !newCust.phone.trim()) {
-          throw new Error('Select an existing customer or enter a new customer name & mobile number.');
-        }
-        custId = await saveCustomer({
-          branchId,
-          name: newCust.name.trim(),
-          phone: newCust.phone.trim(),
-          email: newCust.email.trim(),
-          companyName: newCust.companyName.trim(),
-          address: newCust.address.trim(),
-          totalOrders: 0,
-          totalPurchaseAmount: 0,
-          outstandingBalance: 0,
-        });
-        custName = newCust.name.trim();
+      if (!quickNewCustomer && !custId) {
+        throw new Error('Select an existing customer or click Quick Add Customer for walk-in.');
+      }
+
+      if (quickNewCustomer) {
+        custName = newCust.name.trim() || 'Walk-in Customer';
         custPhone = newCust.phone.trim();
         custCompany = newCust.companyName.trim();
         custAddress = newCust.address.trim();
+
+        if (newCust.name.trim() || custPhone || custCompany) {
+          custId = await saveCustomer({
+            branchId,
+            name: custName,
+            phone: custPhone,
+            email: newCust.email.trim(),
+            companyName: custCompany,
+            address: custAddress,
+            totalOrders: 0,
+            totalPurchaseAmount: 0,
+            outstandingBalance: 0,
+          });
+        } else {
+          custId = 'walk-in';
+        }
       }
 
       const emp =
         branchEmployees.find((e) => e.id === assignedEmployeeId) || branchEmployees[0];
+      const finalPrintingDetails =
+        printSide === 'both'
+          ? `${printingDetails} · Both Side (counted as 1 page)`
+          : printingDetails;
 
-      await createOrderWithSideEffects({
-        branchId,
-        branchName,
-        customerId: custId,
-        customerName: custName,
-        customerPhone: custPhone,
-        customerCompany: custCompany,
-        customerAddress: custAddress,
-        serviceGroup,
-        productName,
-        quantity,
-        specifications,
-        materialDetails,
-        printingDetails,
-        designRequirements,
-        unitPrice,
-        discount,
-        gstRate,
-        advancePayment,
-        paymentMode,
-        orderDate,
-        expectedDeliveryDate,
-        assignedEmployeeId: emp?.id || profile.uid,
-        assignedEmployeeName: emp?.name || profile.name,
-        orderStatus,
-        inventoryItemId: inventoryItemId || undefined,
-        inventoryConsumeQty: inventoryItemId ? inventoryConsumeQty : undefined,
-        internalNotes,
-        orderPrefix: settings.orderPrefix || 'ORD',
-        invoicePrefix: settings.invoicePrefix || 'INV',
-        actor: profile,
-      });
-
-      router.push('/orders');
+      if (mode === 'direct_bill') {
+        await createOrderWithSideEffects({
+          branchId,
+          branchName,
+          customerId: custId,
+          customerName: custName,
+          customerPhone: custPhone,
+          customerCompany: custCompany,
+          customerAddress: custAddress,
+          serviceGroup,
+          productName,
+          quantity,
+          specifications,
+          materialDetails,
+          printingDetails: finalPrintingDetails,
+          designRequirements,
+          unitPrice,
+          discount,
+          gstRate: effectiveGstRate,
+          advancePayment,
+          paymentMode,
+          orderDate,
+          expectedDeliveryDate,
+          assignedEmployeeId: emp?.id || profile.uid,
+          assignedEmployeeName: emp?.name || profile.name,
+          orderStatus,
+          inventoryItemId: inventoryItemId || undefined,
+          inventoryConsumeQty: inventoryItemId ? inventoryConsumeQty : undefined,
+          internalNotes,
+          orderPrefix: settings.orderPrefix || 'ORD',
+          invoicePrefix: settings.invoicePrefix || 'INV',
+          actor: profile,
+        });
+        router.push('/orders');
+      } else {
+        const created = await createOpenJob({
+          branchId,
+          branchName,
+          customerId: custId,
+          customerName: custName,
+          customerPhone: custPhone,
+          customerCompany: custCompany,
+          customerAddress: custAddress,
+          item: {
+            id: uid('item'),
+            serviceGroup,
+            productName,
+            quantity,
+            unitPrice,
+            lineTotal: Math.round(quantity * unitPrice * 100) / 100,
+            specifications,
+            materialDetails,
+            printingDetails: finalPrintingDetails,
+          },
+          discount,
+          gstRate: effectiveGstRate,
+          assignedEmployeeId: emp?.id || profile.uid,
+          assignedEmployeeName: emp?.name || profile.name,
+          inventoryItemId: inventoryItemId || undefined,
+          inventoryConsumeQty: inventoryItemId ? inventoryConsumeQty : undefined,
+          internalNotes,
+          orderPrefix: settings.orderPrefix || 'ORD',
+          actor: profile,
+        });
+        router.push(`/services/give?jobId=${encodeURIComponent(created.orderId)}`);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create order');
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitOrder('job');
   };
 
   return (
@@ -284,17 +339,16 @@ export default function NewOrderPage() {
               ) : (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Input
-                    label="Customer Name *"
+                    label="Customer Name (Optional)"
                     value={newCust.name}
                     onChange={(e) => setNewCust({ ...newCust, name: e.target.value })}
-                    required
+                    placeholder="Walk-in Customer"
                   />
                   <Input
-                    label="Mobile Number *"
+                    label="Mobile Number (Optional)"
                     value={newCust.phone}
                     onChange={(e) => setNewCust({ ...newCust, phone: e.target.value })}
                     placeholder="98XXXXXXXX"
-                    required
                   />
                   <Input
                     label="Company Name (Optional)"
@@ -342,6 +396,41 @@ export default function NewOrderPage() {
                     </option>
                   ))}
                 </Select>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#1E293B]">Print / Xerox Side</span>
+                  <div className="inline-flex rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setPrintSide('single')}
+                      className={`rounded-md px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                        printSide === 'single'
+                          ? 'bg-white text-[#2563EB] shadow-xs'
+                          : 'text-[#64748B] hover:text-[#1E293B]'
+                      }`}
+                    >
+                      Single Side
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPrintSide('both')}
+                      className={`rounded-md px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                        printSide === 'both'
+                          ? 'bg-white text-[#2563EB] shadow-xs'
+                          : 'text-[#64748B] hover:text-[#1E293B]'
+                      }`}
+                    >
+                      Both Side (1 Page Count)
+                    </button>
+                  </div>
+                </div>
+                {printSide === 'both' && (
+                  <p className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-1.5 text-xs text-[#1E293B]">
+                    Both-side print/Xerox is counted as <strong>1 page</strong> (not 2 pages).
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -492,15 +581,17 @@ export default function NewOrderPage() {
             </h3>
 
             <div className="space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <Input
-                  label="GST (%)"
-                  type="number"
-                  min={0}
-                  max={28}
-                  value={gstRate}
-                  onChange={(e) => setGstRate(Math.max(0, Number(e.target.value)))}
-                />
+              <div className={settings.gstEnabled ? 'grid grid-cols-2 gap-3' : 'space-y-3'}>
+                {settings.gstEnabled && (
+                  <Input
+                    label="GST (%)"
+                    type="number"
+                    min={0}
+                    max={28}
+                    value={effectiveGstRate}
+                    onChange={(e) => setCustomGstRate(Math.max(0, Number(e.target.value)))}
+                  />
+                )}
                 <Select
                   label="Payment Mode"
                   value={paymentMode}
@@ -555,10 +646,12 @@ export default function NewOrderPage() {
                 <span>Discount</span>
                 <span>- {formatINR(totals.discount)}</span>
               </div>
-              <div className="flex justify-between text-[#64748B]">
-                <span>GST ({gstRate}%)</span>
-                <span>{formatINR(totals.gstAmount)}</span>
-              </div>
+              {settings.gstEnabled && (
+                <div className="flex justify-between text-[#64748B]">
+                  <span>GST ({effectiveGstRate}%)</span>
+                  <span>{formatINR(totals.gstAmount)}</span>
+                </div>
+              )}
               <div className="flex justify-between border-t border-[#E2E8F0] pt-2 text-base font-bold text-[#1E293B]">
                 <span>Total Payable</span>
                 <span>{formatINR(totals.totalAmount)}</span>
@@ -573,10 +666,22 @@ export default function NewOrderPage() {
               </div>
             </div>
 
-            <Button type="submit" size="lg" className="w-full" disabled={submitting}>
-              <CheckCircle2 className="h-4 w-4" />
-              {submitting ? 'Saving Order...' : 'Save Order & Generate Invoice'}
-            </Button>
+            <div className="space-y-2">
+              <Button type="submit" size="lg" className="w-full" disabled={submitting}>
+                <CheckCircle2 className="h-4 w-4" />
+                {submitting ? 'Creating Job...' : 'Create Job (Add More / Create Bill Next)'}
+              </Button>
+              <Button
+                type="button"
+                size="lg"
+                variant="outline"
+                className="w-full"
+                disabled={submitting}
+                onClick={() => submitOrder('direct_bill')}
+              >
+                {submitting ? 'Saving...' : 'Direct Bill (Order & Invoice Now)'}
+              </Button>
+            </div>
           </Card>
         </div>
       </form>

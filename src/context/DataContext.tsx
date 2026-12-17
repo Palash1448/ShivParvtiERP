@@ -9,7 +9,7 @@ import {
   subscribeNotifications,
   subscribeStockTransfers,
 } from '@/lib/firestore-service';
-import { DEFAULT_BRANCHES, DEFAULT_SETTINGS } from '@/lib/seed-data';
+import { DEFAULT_BRANCHES, DEFAULT_SETTINGS, mergeRateCardPricing } from '@/lib/seed-data';
 import type {
   ActivityLog,
   AppNotification,
@@ -123,7 +123,16 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         doc(db, 'settings', 'business'),
         (snap) => {
           if (snap.exists()) {
-            setSettings({ ...DEFAULT_SETTINGS, ...(snap.data() as Partial<BusinessSettings>) });
+            const raw = snap.data() as Partial<BusinessSettings>;
+            const mergedPricing =
+              raw.rateCardVersion === 2
+                ? raw.productPricing || DEFAULT_SETTINGS.productPricing
+                : mergeRateCardPricing(raw.productPricing);
+            setSettings({
+              ...DEFAULT_SETTINGS,
+              ...raw,
+              productPricing: mergedPricing,
+            });
           }
         },
         handleSnapErr

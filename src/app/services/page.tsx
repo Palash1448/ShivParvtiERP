@@ -8,6 +8,7 @@ import { Badge, Button, Card, CardHeader, EmptyState, Input, Select } from '@/co
 import { useData } from '@/context/DataContext';
 import { saveServiceCatalog, uid } from '@/lib/firestore-service';
 import { formatINR } from '@/lib/format';
+import { RATE_CARD_CATEGORIES } from '@/lib/seed-data';
 import {
   SERVICE_CATEGORIES,
   type ProductPricingConfig,
@@ -18,9 +19,11 @@ export default function AddServicesPage() {
   const { settings } = useData();
   const catalog = useMemo(() => settings.productPricing || [], [settings.productPricing]);
 
+  const [serviceCode, setServiceCode] = useState('');
+  const [categoryName, setCategoryName] = useState('Xerox B/W');
   const [serviceGroup, setServiceGroup] = useState<ServiceGroup>('Xerox & Other Services');
   const [productName, setProductName] = useState('');
-  const [defaultUnitPrice, setDefaultUnitPrice] = useState<number>(1.5);
+  const [defaultUnitPrice, setDefaultUnitPrice] = useState<number>(2);
   const [unitLabel, setUnitLabel] = useState('per page');
   const [defaultMaterial, setDefaultMaterial] = useState('');
 
@@ -70,14 +73,17 @@ export default function AddServicesPage() {
 
     const newService: ProductPricingConfig = {
       id: uid('svc'),
+      ...(serviceCode.trim() ? { code: serviceCode.trim() } : {}),
+      category: categoryName.trim() || serviceGroup,
       serviceGroup,
       productName: cleanName,
       defaultUnitPrice: Math.max(0, Number(defaultUnitPrice) || 0),
       unitLabel: unitLabel.trim() || 'per unit',
-      defaultMaterial: defaultMaterial.trim(),
+      defaultMaterial: defaultMaterial.trim() || categoryName.trim(),
     };
 
     await persistCatalog([...catalog, newService], `Added service "${cleanName}"`);
+    setServiceCode('');
     setProductName('');
     setDefaultMaterial('');
   };
@@ -96,14 +102,25 @@ export default function AddServicesPage() {
     await persistCatalog(next, `Removed "${service.productName}"`);
   };
 
+  const categoryOptions = useMemo(() => {
+    const present = new Set(catalog.map((s) => s.category || s.serviceGroup));
+    const ordered: string[] = RATE_CARD_CATEGORIES.filter((c) => present.has(c));
+    for (const c of present) {
+      if (!ordered.includes(c)) ordered.push(c);
+    }
+    return ordered;
+  }, [catalog]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return catalog.filter((item) => {
-      if (filterGroup !== 'all' && item.serviceGroup !== filterGroup) return false;
+      const cat = item.category || item.serviceGroup;
+      if (filterGroup !== 'all' && cat !== filterGroup) return false;
       if (q) {
         return (
+          (item.code || '').toLowerCase().includes(q) ||
           item.productName.toLowerCase().includes(q) ||
-          item.serviceGroup.toLowerCase().includes(q) ||
+          cat.toLowerCase().includes(q) ||
           item.defaultMaterial.toLowerCase().includes(q)
         );
       }
@@ -143,9 +160,32 @@ export default function AddServicesPage() {
           subtitle="Added services appear immediately in Give Service and New Order for all branches"
         />
         <form onSubmit={handleAddService} className="p-5 space-y-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-6">
+            <Input
+              label="Code"
+              value={serviceCode}
+              onChange={(e) => setServiceCode(e.target.value)}
+              placeholder="e.g. 89"
+            />
+
+            <div className="space-y-1">
+              <Input
+                label="Category *"
+                list="rate-card-categories"
+                value={categoryName}
+                onChange={(e) => setCategoryName(e.target.value)}
+                placeholder="e.g. Xerox B/W, FILE"
+                required
+              />
+              <datalist id="rate-card-categories">
+                {RATE_CARD_CATEGORIES.map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            </div>
+
             <Select
-              label="Service Category *"
+              label="Parent Group *"
               value={serviceGroup}
               onChange={(e) => setServiceGroup(e.target.value as ServiceGroup)}
             >
@@ -162,7 +202,7 @@ export default function AddServicesPage() {
                 list="service-name-suggestions"
                 value={productName}
                 onChange={(e) => setProductName(e.target.value)}
-                placeholder="e.g. B/W Xerox, Passport Photo"
+                placeholder="e.g. ZX BW A4 REGULAR"
                 required
               />
               <datalist id="service-name-suggestions">
@@ -173,7 +213,7 @@ export default function AddServicesPage() {
             </div>
 
             <Input
-              label="Rate / Unit Price (₹) *"
+              label="Rate / Price (₹) *"
               type="number"
               step="0.01"
               min={0}
@@ -186,14 +226,7 @@ export default function AddServicesPage() {
               label="Unit Label"
               value={unitLabel}
               onChange={(e) => setUnitLabel(e.target.value)}
-              placeholder="e.g. per page, per copy"
-            />
-
-            <Input
-              label="Default Material / Specs"
-              value={defaultMaterial}
-              onChange={(e) => setDefaultMaterial(e.target.value)}
-              placeholder="e.g. 75 GSM A4 Bond"
+              placeholder="e.g. per page, per sheet"
             />
           </div>
 
@@ -220,7 +253,7 @@ export default function AddServicesPage() {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search service name, category, material..."
+                placeholder="Search by code (1-88), service name, or category..."
                 className="w-full rounded-lg border border-[#E2E8F0] bg-white py-2 pr-3 pl-9 text-sm focus:border-[#2563EB] focus:outline-none"
               />
             </div>
@@ -230,9 +263,9 @@ export default function AddServicesPage() {
               className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#1E293B]"
             >
               <option value="all">All Categories</option>
-              {(Object.keys(SERVICE_CATEGORIES) as ServiceGroup[]).map((grp) => (
-                <option key={grp} value={grp}>
-                  {grp}
+              {categoryOptions.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
                 </option>
               ))}
             </select>
@@ -248,6 +281,7 @@ export default function AddServicesPage() {
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="border-b border-[#E2E8F0] text-xs font-semibold text-[#64748B]">
+                    <th className="py-2.5 pr-3 w-16">Code</th>
                     <th className="py-2.5 pr-4">Service Name</th>
                     <th className="py-2.5 pr-4">Category</th>
                     <th className="py-2.5 pr-4">Rate (₹)</th>
@@ -297,14 +331,19 @@ function ServiceRow({
 
   return (
     <tr className="hover:bg-[#F8FAFC]">
+      <td className="py-3 pr-3 font-mono text-xs font-bold text-[#475569]">
+        {service.code ? `#${service.code}` : '—'}
+      </td>
       <td className="py-3 pr-4 font-medium text-[#1E293B]">
         <div>{service.productName}</div>
         <div className="text-[11px] text-[#64748B]">
-          {formatINR(service.defaultUnitPrice)} / {service.unitLabel || 'unit'}
+          {service.defaultUnitPrice > 0
+            ? `${formatINR(service.defaultUnitPrice)} / ${service.unitLabel || 'unit'}`
+            : `Custom rate / ${service.unitLabel || 'unit'}`}
         </div>
       </td>
       <td className="py-3 pr-4">
-        <Badge tone="blue">{service.serviceGroup}</Badge>
+        <Badge tone="blue">{service.category || service.serviceGroup}</Badge>
       </td>
       <td className="py-3 pr-4 w-28">
         <input

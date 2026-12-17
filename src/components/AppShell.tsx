@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -13,8 +13,11 @@ import {
   LayoutDashboard,
   ListPlus,
   LogOut,
+  Maximize2,
   Menu,
   Package,
+  PanelLeftClose,
+  PanelLeftOpen,
   PlusCircle,
   Printer,
   Receipt,
@@ -34,6 +37,34 @@ interface NavItem {
   href: string;
   icon: React.ComponentType<{ className?: string }>;
   badge?: number;
+}
+
+const SIDEBAR_STORAGE_KEY = 'sp_sidebar_collapsed';
+const SIDEBAR_EVENT = 'sp-sidebar-toggle';
+const BRANCH_ALLOWED_PATHS = new Set([
+  '/services/give',
+  '/jambo',
+  '/orders/new',
+  '/orders',
+  '/customers',
+  '/billing',
+]);
+
+function subscribeSidebar(cb: () => void) {
+  window.addEventListener('storage', cb);
+  window.addEventListener(SIDEBAR_EVENT, cb);
+  return () => {
+    window.removeEventListener('storage', cb);
+    window.removeEventListener(SIDEBAR_EVENT, cb);
+  };
+}
+
+function getSidebarSnapshot(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
 }
 
 export function AppShell({
@@ -59,14 +90,28 @@ export function AppShell({
     firestoreError,
   } = useData();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const collapsed = useSyncExternalStore(subscribeSidebar, getSidebarSnapshot, () => false);
+
+  const toggleCollapsed = () => {
+    try {
+      localStorage.setItem(SIDEBAR_STORAGE_KEY, collapsed ? '0' : '1');
+      window.dispatchEvent(new Event(SIDEBAR_EVENT));
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   useEffect(() => {
     if (!loading && (!isConfigured || !profile)) {
       router.replace('/login');
+      return;
     }
-  }, [loading, isConfigured, profile, router]);
+    if (!loading && profile && !isSuperAdmin && !BRANCH_ALLOWED_PATHS.has(pathname)) {
+      router.replace('/services/give');
+    }
+  }, [loading, isConfigured, profile, isSuperAdmin, pathname, router]);
 
-  if (loading || !profile) {
+  if (loading || !profile || (!isSuperAdmin && !BRANCH_ALLOWED_PATHS.has(pathname))) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC]">
         <div className="text-center space-y-2">
@@ -78,10 +123,11 @@ export function AppShell({
   }
 
   const superAdminNav: NavItem[] = [
-    { label: 'Overview', href: '/', icon: LayoutDashboard },
-    { label: 'Branches', href: '/branches', icon: Building2 },
     { label: 'Give Service', href: '/services/give', icon: Printer },
     { label: 'Add Services', href: '/services', icon: ListPlus },
+    { label: 'Jambo', href: '/jambo', icon: Maximize2 },
+    { label: 'Overview', href: '/dashboard', icon: LayoutDashboard },
+    { label: 'Branches', href: '/branches', icon: Building2 },
     { label: 'Orders', href: '/orders', icon: ClipboardList },
     { label: 'Customers', href: '/customers', icon: Users },
     { label: 'Inventory', href: '/inventory', icon: Package },
@@ -95,48 +141,62 @@ export function AppShell({
   ];
 
   const branchNav: NavItem[] = [
-    { label: 'Dashboard', href: '/', icon: LayoutDashboard },
     { label: 'Give Service', href: '/services/give', icon: Printer },
-    { label: 'Add Services', href: '/services', icon: ListPlus },
+    { label: 'Jambo', href: '/jambo', icon: Maximize2 },
     { label: 'New Order', href: '/orders/new', icon: PlusCircle },
-    { label: 'All Orders', href: '/orders', icon: ClipboardList },
+    { label: 'Orders', href: '/orders', icon: ClipboardList },
     { label: 'Customers', href: '/customers', icon: Users },
-    { label: 'Inventory', href: '/inventory', icon: Package },
-    ...(profile.role === 'branch_manager'
-      ? [{ label: 'Stock Transfers', href: '/transfers', icon: ArrowLeftRight }]
-      : []),
-    { label: 'Expenses', href: '/expenses', icon: Receipt },
     { label: 'Payments & Billing', href: '/billing', icon: CreditCard },
-    { label: 'Reports', href: '/reports', icon: BarChart3 },
-    { label: 'Notifications', href: '/notifications', icon: Bell, badge: unreadNotificationsCount },
   ];
 
   const navItems = isSuperAdmin ? superAdminNav : branchNav;
   const userBranchName =
     branches.find((b) => b.id === profile.branchId)?.name || profile.branchId || 'Assigned Branch';
 
-  const SidebarContent = (
+  const renderSidebar = (isCollapsed: boolean) => (
     <div className="flex h-full flex-col bg-white border-r border-[#E2E8F0]">
-      <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] px-5 py-4">
-        <Link href="/" className="flex items-center gap-2.5 min-w-0">
+      <div
+        className={cn(
+          'flex items-center border-b border-[#E2E8F0] py-4',
+          isCollapsed ? 'flex-col gap-2 px-2' : 'justify-between gap-2 px-5'
+        )}
+      >
+        <Link
+          href="/services/give"
+          className={cn('flex items-center min-w-0', isCollapsed ? 'justify-center' : 'gap-2.5')}
+          title={settings.businessName || 'Shiv Parvati ERP'}
+        >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={settings.logoDataUrl || '/logo.png'}
             alt={settings.businessName || 'Shiv Parvati Copiers & Printers'}
             className="size-10 shrink-0 object-contain"
           />
-          <div className="min-w-0">
-            <p className="truncate text-sm font-bold text-[#1E293B]">
-              {settings.businessName || 'Shiv Parvati ERP'}
-            </p>
-            <p className="truncate text-[11px] text-[#64748B]">
-              {isSuperAdmin ? 'Super Admin Portal' : userBranchName}
-            </p>
-          </div>
+          {!isCollapsed && (
+            <div className="min-w-0">
+              <p className="truncate text-sm font-bold text-[#1E293B]">
+                {settings.businessName || 'Shiv Parvati ERP'}
+              </p>
+              <p className="truncate text-[11px] text-[#64748B]">
+                {isSuperAdmin ? 'Super Admin Portal' : userBranchName}
+              </p>
+            </div>
+          )}
         </Link>
         <button
+          type="button"
+          onClick={toggleCollapsed}
+          title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          className="hidden rounded-lg p-1.5 text-[#64748B] cursor-pointer lg:inline-flex hover:bg-slate-100 hover:text-[#1E293B]"
+        >
+          {isCollapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
+        </button>
+        <button
+          type="button"
           onClick={() => setMobileOpen(false)}
           className="lg:hidden rounded-lg p-1 text-[#64748B] hover:bg-slate-100"
+          aria-label="Close menu"
         >
           <X className="size-5" />
         </button>
@@ -156,20 +216,29 @@ export function AppShell({
             <Link
               key={item.href}
               href={item.href}
+              title={isCollapsed ? item.label : undefined}
               onClick={() => setMobileOpen(false)}
               className={cn(
-                'flex items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+                'relative flex items-center rounded-lg py-2 text-sm font-medium transition-colors',
+                isCollapsed ? 'justify-center px-2' : 'justify-between gap-2.5 px-3',
                 active
                   ? 'bg-blue-50 text-[#2563EB]'
                   : 'text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#1E293B]'
               )}
             >
-              <span className="flex items-center gap-2.5 min-w-0">
+              <span className={cn('flex items-center min-w-0', !isCollapsed && 'gap-2.5')}>
                 <Icon className={cn('size-4 shrink-0', active ? 'text-[#2563EB]' : 'text-[#64748B]')} />
-                <span className="truncate">{item.label}</span>
+                {!isCollapsed && <span className="truncate">{item.label}</span>}
               </span>
               {item.badge ? (
-                <span className="rounded-full bg-[#DC2626] px-2 py-0.5 text-[11px] font-semibold text-white">
+                <span
+                  className={cn(
+                    'rounded-full bg-[#DC2626] font-semibold text-white',
+                    isCollapsed
+                      ? 'absolute top-1 right-1 size-2 p-0 text-[0px]'
+                      : 'px-2 py-0.5 text-[11px]'
+                  )}
+                >
                   {item.badge}
                 </span>
               ) : null}
@@ -177,7 +246,7 @@ export function AppShell({
           );
         })}
 
-        {isSuperAdmin && (
+        {isSuperAdmin && !isCollapsed && (
           <div className="pt-4 mt-4 border-t border-[#E2E8F0] space-y-1">
             <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
               Branch View
@@ -220,25 +289,28 @@ export function AppShell({
         )}
       </nav>
 
-      <div className="border-t border-[#E2E8F0] p-4 space-y-3">
-        <div className="rounded-lg bg-[#F8FAFC] p-3 border border-[#E2E8F0]">
-          <p className="truncate text-xs font-semibold text-[#1E293B]">{profile.name}</p>
-          <p className="truncate text-[11px] text-[#64748B]">
-            {ROLE_LABELS[profile.role]}
-            {!isSuperAdmin ? ` · ${userBranchName}` : ''}
-          </p>
-        </div>
+      <div className={cn('border-t border-[#E2E8F0] space-y-3', isCollapsed ? 'p-2.5' : 'p-4')}>
+        {!isCollapsed && (
+          <div className="rounded-lg bg-[#F8FAFC] p-3 border border-[#E2E8F0]">
+            <p className="truncate text-xs font-semibold text-[#1E293B]">{profile.name}</p>
+            <p className="truncate text-[11px] text-[#64748B]">
+              {ROLE_LABELS[profile.role]}
+              {!isSuperAdmin ? ` · ${userBranchName}` : ''}
+            </p>
+          </div>
+        )}
         <Button
           variant="outline"
           size="sm"
-          className="w-full justify-start text-[#64748B]"
+          title={isCollapsed ? 'Sign Out' : undefined}
+          className={cn('w-full text-[#64748B]', isCollapsed ? 'justify-center px-0' : 'justify-start')}
           onClick={async () => {
             await signOut();
             router.replace('/login');
           }}
         >
           <LogOut className="size-4" />
-          Sign Out
+          {!isCollapsed && 'Sign Out'}
         </Button>
       </div>
     </div>
@@ -247,14 +319,19 @@ export function AppShell({
   return (
     <div className="flex min-h-screen bg-[#F8FAFC]">
       {/* Desktop Sidebar */}
-      <aside className="no-print hidden lg:block lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen">
-        {SidebarContent}
+      <aside
+        className={cn(
+          'no-print hidden lg:block lg:shrink-0 lg:sticky lg:top-0 lg:h-screen transition-[width] duration-200',
+          collapsed ? 'lg:w-20' : 'lg:w-64'
+        )}
+      >
+        {renderSidebar(collapsed)}
       </aside>
 
       {/* Mobile Drawer */}
       {mobileOpen && (
         <div className="no-print fixed inset-0 z-50 flex lg:hidden">
-          <div className="w-64 h-full">{SidebarContent}</div>
+          <div className="w-64 h-full">{renderSidebar(false)}</div>
           <div className="flex-1 bg-slate-900/40" onClick={() => setMobileOpen(false)} />
         </div>
       )}
@@ -304,18 +381,20 @@ export function AppShell({
               </Button>
             </Link>
 
-            <Link
-              href="/notifications"
-              className="relative rounded-lg border border-[#E2E8F0] p-2 text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#1E293B]"
-              aria-label="Notifications"
-            >
-              <Bell className="size-4" />
-              {unreadNotificationsCount > 0 && (
-                <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#DC2626] px-1 text-[10px] font-bold text-white">
-                  {unreadNotificationsCount}
-                </span>
-              )}
-            </Link>
+            {isSuperAdmin && (
+              <Link
+                href="/notifications"
+                className="relative rounded-lg border border-[#E2E8F0] p-2 text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#1E293B]"
+                aria-label="Notifications"
+              >
+                <Bell className="size-4" />
+                {unreadNotificationsCount > 0 && (
+                  <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#DC2626] px-1 text-[10px] font-bold text-white">
+                    {unreadNotificationsCount}
+                  </span>
+                )}
+              </Link>
+            )}
 
             {actions}
           </div>

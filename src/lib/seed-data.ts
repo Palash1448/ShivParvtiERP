@@ -10,10 +10,172 @@ import {
   type Invoice,
   type Order,
   type Payment,
+  type ProductPricingConfig,
+  type ServiceGroup,
   type StockMovement,
   type StockTransfer,
 } from '../types/erp';
 import { calculateOrderTotals, todayIST } from './format';
+
+type RateCardTuple = [number, ServiceGroup, string, number, string, string];
+
+const RATE_CARD_TUPLES: RateCardTuple[] = [
+  // Xerox B/W
+  [1, 'Xerox & Other Services', 'ZX BW A4 REGULAR', 2, 'per page', 'Xerox B/W'],
+  [2, 'Xerox & Other Services', 'ZX BW A4 LEDGER', 3, 'per page', 'Xerox B/W'],
+  [3, 'Xerox & Other Services', 'ZX BW A4 BOND', 3, 'per page', 'Xerox B/W'],
+  [4, 'Xerox & Other Services', 'ZX BW A3', 5, 'per page', 'Xerox B/W'],
+  [5, 'Xerox & Other Services', 'ZX BW LGL', 3, 'per page', 'Xerox B/W'],
+  [6, 'Xerox & Other Services', 'ZX BW LGL LEDGER', 5, 'per page', 'Xerox B/W'],
+  // Print B/W
+  [7, 'Xerox & Other Services', 'PR BW A4 REGULAR', 5, 'per page', 'Print B/W'],
+  [8, 'Xerox & Other Services', 'PR BW A4 LEDGER', 5, 'per page', 'Print B/W'],
+  [9, 'Xerox & Other Services', 'PR BW A4 BOND', 5, 'per page', 'Print B/W'],
+  [10, 'Xerox & Other Services', 'PR BW A3', 10, 'per page', 'Print B/W'],
+  [11, 'Xerox & Other Services', 'PR BW LGL', 5, 'per page', 'Print B/W'],
+  [12, 'Xerox & Other Services', 'PR BW LGL LEDGER', 5, 'per page', 'Print B/W'],
+  // Xerox Color
+  [13, 'Xerox & Other Services', 'ZX CL A4 REGULAR', 10, 'per page', 'Xerox Color'],
+  [14, 'Xerox & Other Services', 'ZX CL A4 100 GSM', 15, 'per page', 'Xerox Color'],
+  [15, 'Xerox & Other Services', 'ZX CL A4 LEDGER', 15, 'per page', 'Xerox Color'],
+  [16, 'Xerox & Other Services', 'ZX CL A4 BOND', 15, 'per page', 'Xerox Color'],
+  [17, 'Xerox & Other Services', 'ZX CL A4 250 GSM', 25, 'per page', 'Xerox Color'],
+  [18, 'Xerox & Other Services', 'ZX CL LGL', 20, 'per page', 'Xerox Color'],
+  [19, 'Xerox & Other Services', 'ZX CL LGL LEDGER', 20, 'per page', 'Xerox Color'],
+  [20, 'Xerox & Other Services', 'ZX CL A3', 30, 'per page', 'Xerox Color'],
+  // Print Color
+  [21, 'Printing Services', 'PR CL A4 REGULAR', 10, 'per page', 'Print Color'],
+  [22, 'Printing Services', 'PR CL A4 100 GSM', 15, 'per page', 'Print Color'],
+  [23, 'Printing Services', 'PR CL A4 LEDGER', 15, 'per page', 'Print Color'],
+  [24, 'Printing Services', 'PR CL A4 BOND', 15, 'per page', 'Print Color'],
+  [25, 'Printing Services', 'PR CL A4 250 GSM', 25, 'per page', 'Print Color'],
+  [26, 'Printing Services', 'PR CL A4 GLOSSY', 30, 'per page', 'Print Color'],
+  [27, 'Printing Services', 'PR CL MLT IMAGES', 20, 'per page', 'Print Color'],
+  [28, 'Printing Services', 'PR CL LGL', 20, 'per page', 'Print Color'],
+  [29, 'Printing Services', 'PR CL LGL LEDGER', 20, 'per page', 'Print Color'],
+  [30, 'Printing Services', 'PR CL A3', 30, 'per page', 'Print Color'],
+  [31, 'Printing Services', 'PR CL A3 250 GSM', 40, 'per page', 'Print Color'],
+  // 12 x 18
+  [32, 'Printing Services', '12X18 120 GSM', 40, 'per sheet', '12 x 18'],
+  [33, 'Printing Services', '12X18 170 GSM', 40, 'per sheet', '12 x 18'],
+  [34, 'Printing Services', '12X18 250 GSM', 40, 'per sheet', '12 x 18'],
+  [35, 'Printing Services', '12X18 300 GSM', 40, 'per sheet', '12 x 18'],
+  [36, 'Printing Services', '12X18 350 GSM', 40, 'per sheet', '12 x 18'],
+  [37, 'Printing Services', '12X18 NT', 50, 'per sheet', '12 x 18'],
+  [38, 'Printing Services', '12X18 STICKR REG', 40, 'per sheet', '12 x 18'],
+  [39, 'Printing Services', '12X18 TRANSPERNT', 50, 'per sheet', '12 x 18'],
+  [40, 'Printing Services', '12X18 NT STICKER', 50, 'per sheet', '12 x 18'],
+  // Jumbo Xerox/Print B/W
+  [41, 'Xerox & Other Services', 'JMB ZX PRN BW A2', 45, 'per sheet', 'Jumbo Xerox/Print B/W'],
+  [42, 'Xerox & Other Services', 'JMB ZX PRN BW A1', 90, 'per sheet', 'Jumbo Xerox/Print B/W'],
+  [43, 'Xerox & Other Services', 'JMB ZX PRN BW AO', 180, 'per sheet', 'Jumbo Xerox/Print B/W'],
+  [44, 'Xerox & Other Services', 'JMB ZX PR BW CST', 0, 'custom rate', 'Jumbo Xerox/Print B/W'],
+  // Jumbo Xerox Color
+  [45, 'Xerox & Other Services', 'JMB ZX CL A2', 120, 'per sheet', 'Jumbo Xerox Color'],
+  [46, 'Xerox & Other Services', 'JMB ZX CL A1', 210, 'per sheet', 'Jumbo Xerox Color'],
+  [47, 'Xerox & Other Services', 'JMB ZX CL AO', 420, 'per sheet', 'Jumbo Xerox Color'],
+  [48, 'Xerox & Other Services', 'JMB ZX CL CST', 0, 'custom rate', 'Jumbo Xerox Color'],
+  // Jumbo Print Color
+  [49, 'Printing Services', 'JMB PRN CL A2', 80, 'per sheet', 'Jumbo Print Color'],
+  [50, 'Printing Services', 'JMB PRN CL A1', 150, 'per sheet', 'Jumbo Print Color'],
+  [51, 'Printing Services', 'JMB PRN CL AO', 300, 'per sheet', 'Jumbo Print Color'],
+  [52, 'Printing Services', 'JMB PRN CL CST', 0, 'custom rate', 'Jumbo Print Color'],
+  // Scanning
+  [53, 'Xerox & Other Services', 'SCANNING A4', 10, 'per page', 'Scanning'],
+  [54, 'Xerox & Other Services', 'SCANNING A3', 20, 'per page', 'Scanning'],
+  [55, 'Xerox & Other Services', 'SCANNING A2', 80, 'per sheet', 'Scanning'],
+  [56, 'Xerox & Other Services', 'SCANNING A1', 150, 'per sheet', 'Scanning'],
+  [57, 'Xerox & Other Services', 'SCANNING AO', 300, 'per sheet', 'Scanning'],
+  [58, 'Xerox & Other Services', 'SCANNING CST', 0, 'custom rate', 'Scanning'],
+  // Lamination
+  [59, 'Xerox & Other Services', 'LAMINATION A4', 25, 'per sheet', 'Lamination'],
+  [60, 'Xerox & Other Services', 'LAMINATION A3', 50, 'per sheet', 'Lamination'],
+  [61, 'Xerox & Other Services', 'LAMINATION A2', 150, 'per sheet', 'Lamination'],
+  [62, 'Xerox & Other Services', 'LAMINATION A1', 300, 'per sheet', 'Lamination'],
+  [63, 'Xerox & Other Services', 'LAMINATION AO', 600, 'per sheet', 'Lamination'],
+  [64, 'Xerox & Other Services', 'LAMINATION CST', 0, 'custom rate', 'Lamination'],
+  // Others
+  [65, 'Xerox & Other Services', 'SMART CARD', 80, 'per card', 'Others'],
+  [66, 'Xerox & Other Services', 'TYPING', 40, 'per page', 'Others'],
+  [67, 'Xerox & Other Services', 'SPIRAL BINDING', 0, 'per book', 'Others'],
+  [68, 'Xerox & Other Services', 'WIRO BINDING', 0, 'per book', 'Others'],
+  [69, 'Xerox & Other Services', 'MYLER', 0, 'per unit', 'Others'],
+  [70, 'Xerox & Other Services', 'ID PHOTO', 100, 'per set', 'Others'],
+  [71, 'Xerox & Other Services', '4X6 PRINT', 20, 'per print', 'Others'],
+  [72, 'Xerox & Other Services', 'QR STAND', 100, 'per unit', 'Others'],
+  [73, 'Xerox & Other Services', 'ONE WAY LAMI', 0, 'custom rate', 'Others'],
+  // FILE
+  [74, 'Xerox & Other Services', '101 FILE', 0, 'per piece', 'FILE'],
+  [75, 'Xerox & Other Services', '401 FILE', 0, 'per piece', 'FILE'],
+  [76, 'Xerox & Other Services', 'SPRING FILE', 0, 'per piece', 'FILE'],
+  [77, 'Xerox & Other Services', 'D CUT FILE', 0, 'per piece', 'FILE'],
+  [78, 'Xerox & Other Services', 'BOX FILE', 0, 'per piece', 'FILE'],
+  [79, 'Xerox & Other Services', 'PATTI FILE', 0, 'per piece', 'FILE'],
+  [80, 'Xerox & Other Services', 'OFFICE FILE A4', 0, 'per piece', 'FILE'],
+  [81, 'Xerox & Other Services', 'OFFICE FILE LGL', 0, 'per piece', 'FILE'],
+  // FOLDER
+  [82, 'Xerox & Other Services', 'A4 FOLDER', 0, 'per piece', 'FOLDER'],
+  [83, 'Xerox & Other Services', 'LGL FOLDER', 0, 'per piece', 'FOLDER'],
+  // ENVELOPE
+  [84, 'Xerox & Other Services', 'REGULAR ENVELOPE', 0, 'per piece', 'ENVELOPE'],
+  [85, 'Xerox & Other Services', '11X5 COTTON ENVL', 0, 'per piece', 'ENVELOPE'],
+  [86, 'Xerox & Other Services', 'A3 COTTON ENVL', 0, 'per piece', 'ENVELOPE'],
+  [87, 'Xerox & Other Services', 'A4 COTTON ENVL', 0, 'per piece', 'ENVELOPE'],
+  [88, 'Xerox & Other Services', 'LGL COTTON ENVL', 0, 'per piece', 'ENVELOPE'],
+];
+
+export const RATE_CARD_CATEGORIES = [
+  'Xerox B/W',
+  'Print B/W',
+  'Xerox Color',
+  'Print Color',
+  '12 x 18',
+  'Jumbo Xerox/Print B/W',
+  'Jumbo Xerox Color',
+  'Jumbo Print Color',
+  'Scanning',
+  'Lamination',
+  'Others',
+  'FILE',
+  'FOLDER',
+  'ENVELOPE',
+] as const;
+
+export const RATE_CARD_SERVICES: ProductPricingConfig[] = RATE_CARD_TUPLES.map(
+  ([num, serviceGroup, productName, defaultUnitPrice, unitLabel, category]) => ({
+    id: `svc-${num}`,
+    code: String(num),
+    category,
+    serviceGroup,
+    productName,
+    defaultUnitPrice,
+    unitLabel,
+    defaultMaterial: category,
+  })
+);
+
+export function mergeRateCardPricing(
+  existing: ProductPricingConfig[] | undefined
+): ProductPricingConfig[] {
+  const list = existing || [];
+  const rateByName = new Map(
+    RATE_CARD_SERVICES.map((r) => [r.productName.trim().toLowerCase(), r])
+  );
+  const enriched = list.map((item) => {
+    const match = rateByName.get(item.productName.trim().toLowerCase());
+    if (!match) return item;
+    return {
+      ...item,
+      code: item.code || match.code,
+      category: item.category || match.category,
+    };
+  });
+  const seen = new Set(enriched.map((p) => p.productName.trim().toLowerCase()));
+  const additions = RATE_CARD_SERVICES.filter(
+    (item) => !seen.has(item.productName.trim().toLowerCase())
+  );
+  return [...additions, ...enriched];
+}
 
 export const DEFAULT_SETTINGS: BusinessSettings = {
   businessName: 'Shiv Parvati Xerox & Printing',
@@ -22,6 +184,7 @@ export const DEFAULT_SETTINGS: BusinessSettings = {
   email: 'orders@shivparvatiprint.in',
   address: 'Shop 12, Station Road, Pune, Maharashtra 411001',
   gstin: '27AABCS1429B1Z5',
+  gstEnabled: false,
   defaultGstRate: 18,
   invoicePrefix: 'INV',
   orderPrefix: 'ORD',
@@ -30,7 +193,9 @@ export const DEFAULT_SETTINGS: BusinessSettings = {
   highExpenseThreshold: 5000,
   lowStockAlertsEnabled: true,
   deliveryReminderDays: 2,
+  rateCardVersion: 2,
   productPricing: [
+    ...RATE_CARD_SERVICES,
     {
       id: 'pp-1',
       serviceGroup: 'Printing Services',

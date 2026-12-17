@@ -40,6 +40,7 @@ import {
   sendBranchPasswordReset,
   setBranchLoginCredentials,
   uid,
+  updateBranchLoginPassword,
 } from '@/lib/firestore-service';
 import { formatINR } from '@/lib/format';
 import type { Branch } from '@/types/erp';
@@ -61,10 +62,16 @@ export default function BranchesPage() {
   const [editing, setEditing] = useState<Branch | null>(null);
   const [confirmToggle, setConfirmToggle] = useState<Branch | null>(null);
   const [loginBranch, setLoginBranch] = useState<Branch | null>(null);
+  const [loginTab, setLoginTab] = useState<'password' | 'credentials'>('credentials');
   const [loginForm, setLoginForm] = useState({
     loginId: '',
     password: '',
     representativeName: '',
+  });
+  const [pwdForm, setPwdForm] = useState({
+    currentPassword: '',
+    newPassword: '',
+    confirmPassword: '',
   });
   const [loginMsg, setLoginMsg] = useState<string | null>(null);
   const [loginErr, setLoginErr] = useState<string | null>(null);
@@ -82,7 +89,9 @@ export default function BranchesPage() {
 
   const branchStats = useMemo(() => {
     return branches.map((branch) => {
-      const bOrders = orders.filter((o) => o.branchId === branch.id && o.orderStatus !== 'Cancelled');
+      const bOrders = orders.filter(
+        (o) => o.branchId === branch.id && o.orderStatus !== 'Cancelled' && o.billed !== false
+      );
       const bPending = orders.filter(
         (o) =>
           o.branchId === branch.id &&
@@ -185,15 +194,43 @@ export default function BranchesPage() {
     }
   };
 
-  const openLoginModal = (branch: Branch) => {
+  const openLoginModal = (branch: Branch, tab: 'password' | 'credentials' = 'credentials') => {
     setLoginBranch(branch);
+    setLoginTab(branch.loginId || branch.loginEmail ? tab : 'credentials');
     setLoginForm({
       loginId: branch.loginId || branch.email || '',
       password: '',
       representativeName: branch.managerName || '',
     });
+    setPwdForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
     setLoginMsg(null);
     setLoginErr(null);
+  };
+
+  const handleUpdateBranchPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!loginBranch || !profile) return;
+    setLoginErr(null);
+    setLoginMsg(null);
+    if (pwdForm.newPassword !== pwdForm.confirmPassword) {
+      setLoginErr('New password and confirm password do not match.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await updateBranchLoginPassword({
+        branch: loginBranch,
+        currentPassword: pwdForm.currentPassword,
+        newPassword: pwdForm.newPassword,
+        actor: profile,
+      });
+      setLoginMsg(`Password updated for ${loginBranch.loginId || loginBranch.loginEmail}`);
+      setPwdForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+    } catch (err) {
+      setLoginErr(err instanceof Error ? err.message : 'Failed to update branch password');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleSaveBranchLogin = async (e: React.FormEvent) => {
@@ -307,21 +344,32 @@ export default function BranchesPage() {
               {item.lowStock > 0 && <Badge tone="red">{item.lowStock} low stock</Badge>}
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs">
               <div className="min-w-0">
                 <span className="text-[#64748B]">Branch Login ID: </span>
                 <span className="font-semibold text-[#1E293B] break-all">
                   {item.branch.loginId || item.branch.loginEmail || 'Not set'}
                 </span>
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => openLoginModal(item.branch)}
-              >
-                <KeyRound className="size-3.5" />
-                {item.branch.loginId ? 'Update Login' : 'Set ID & Pass'}
-              </Button>
+              <div className="flex items-center gap-1.5">
+                {(item.branch.loginId || item.branch.loginEmail) && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => openLoginModal(item.branch, 'password')}
+                  >
+                    Update Password
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openLoginModal(item.branch, 'credentials')}
+                >
+                  <KeyRound className="size-3.5" />
+                  {item.branch.loginId ? 'Replace ID' : 'Set ID & Pass'}
+                </Button>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#E2E8F0]">
@@ -353,7 +401,7 @@ export default function BranchesPage() {
                 className="ml-auto"
                 onClick={() => {
                   setActiveBranchFilter(item.branch.id);
-                  router.push('/');
+                  router.push('/dashboard');
                 }}
               >
                 Portal <ArrowRight className="h-3.5 w-3.5" />
@@ -530,10 +578,10 @@ export default function BranchesPage() {
       <Modal
         open={Boolean(loginBranch)}
         onClose={() => setLoginBranch(null)}
-        title={`Branch Login ID & Password — ${loginBranch?.name || ''}`}
-        subtitle="Only the Super Admin can set or replace branch login credentials"
+        title={`Branch Login & Password — ${loginBranch?.name || ''}`}
+        subtitle="Only the Super Admin can set or update branch login passwords"
       >
-        <form onSubmit={handleSaveBranchLogin} className="space-y-4">
+        <div className="space-y-4">
           {loginErr && (
             <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-[#DC2626]">
               {loginErr}
@@ -546,60 +594,162 @@ export default function BranchesPage() {
             </div>
           )}
 
-          {loginBranch?.loginId && (
-            <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs text-[#475569]">
-              Current Login ID: <strong className="text-[#1E293B]">{loginBranch.loginId}</strong>
-              <p className="mt-1 text-[11px] text-[#64748B]">
-                Setting a new Login ID & Password automatically deactivates the previous branch login.
-              </p>
+          {(loginBranch?.loginId || loginBranch?.loginEmail) && (
+            <div className="grid grid-cols-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setLoginTab('password');
+                  setLoginErr(null);
+                  setLoginMsg(null);
+                }}
+                className={`rounded-md py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  loginTab === 'password'
+                    ? 'bg-white text-[#2563EB] shadow-xs'
+                    : 'text-[#64748B] hover:text-[#1E293B]'
+                }`}
+              >
+                Update Password
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLoginTab('credentials');
+                  setLoginErr(null);
+                  setLoginMsg(null);
+                }}
+                className={`rounded-md py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  loginTab === 'credentials'
+                    ? 'bg-white text-[#2563EB] shadow-xs'
+                    : 'text-[#64748B] hover:text-[#1E293B]'
+                }`}
+              >
+                Replace Login ID & Pass
+              </button>
             </div>
           )}
 
-          <Input
-            label="Representative / Manager Name"
-            value={loginForm.representativeName}
-            onChange={(e) => setLoginForm({ ...loginForm, representativeName: e.target.value })}
-            placeholder="e.g. Rajesh Kulkarni"
-          />
+          {loginTab === 'password' && (loginBranch?.loginId || loginBranch?.loginEmail) ? (
+            <form onSubmit={handleUpdateBranchPassword} className="space-y-4">
+              <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs text-[#475569]">
+                Branch Login ID:{' '}
+                <strong className="text-[#1E293B]">
+                  {loginBranch.loginId || loginBranch.loginEmail}
+                </strong>
+              </div>
 
-          <Input
-            label="Branch Login ID (Email or Username) *"
-            type="text"
-            value={loginForm.loginId}
-            onChange={(e) => setLoginForm({ ...loginForm, loginId: e.target.value })}
-            placeholder="e.g. mainbranch or main@shivparvatiprint.in"
-            required
-          />
+              <Input
+                label="Current Password *"
+                type="password"
+                value={pwdForm.currentPassword}
+                onChange={(e) => setPwdForm({ ...pwdForm, currentPassword: e.target.value })}
+                placeholder="Enter existing branch password"
+                required
+              />
 
-          <Input
-            label="Branch Login Password (min 6 chars) *"
-            type="password"
-            minLength={6}
-            value={loginForm.password}
-            onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
-            placeholder="Enter password for branch representative"
-            required
-          />
+              <Input
+                label="New Password (min 6 chars) *"
+                type="password"
+                minLength={6}
+                value={pwdForm.newPassword}
+                onChange={(e) => setPwdForm({ ...pwdForm, newPassword: e.target.value })}
+                placeholder="Enter new password"
+                required
+              />
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-            {loginBranch?.loginEmail && !loginBranch.loginEmail.endsWith('@branch.shivparvati.in') ? (
-              <Button type="button" size="sm" variant="outline" disabled={saving} onClick={handleSendReset}>
-                Send Reset Email
-              </Button>
-            ) : (
-              <span />
-            )}
-            <div className="flex items-center gap-2">
-              <Button type="button" variant="outline" onClick={() => setLoginBranch(null)}>
-                Close
-              </Button>
-              <Button type="submit" disabled={saving}>
-                <KeyRound className="size-4" />
-                {saving ? 'Saving...' : 'Save Branch Login'}
-              </Button>
-            </div>
-          </div>
-        </form>
+              <Input
+                label="Confirm New Password *"
+                type="password"
+                minLength={6}
+                value={pwdForm.confirmPassword}
+                onChange={(e) => setPwdForm({ ...pwdForm, confirmPassword: e.target.value })}
+                placeholder="Re-enter new password"
+                required
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                {loginBranch?.loginEmail && !loginBranch.loginEmail.endsWith('@branch.shivparvati.in') ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={saving}
+                    onClick={handleSendReset}
+                  >
+                    Send Reset Email
+                  </Button>
+                ) : (
+                  <span />
+                )}
+                <div className="flex items-center gap-2">
+                  <Button type="button" variant="outline" onClick={() => setLoginBranch(null)}>
+                    Close
+                  </Button>
+                  <Button type="submit" disabled={saving}>
+                    <KeyRound className="size-4" />
+                    {saving ? 'Updating...' : 'Update Password'}
+                  </Button>
+                </div>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={handleSaveBranchLogin} className="space-y-4">
+              {loginBranch?.loginId && (
+                <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs text-[#475569]">
+                  Current Login ID: <strong className="text-[#1E293B]">{loginBranch.loginId}</strong>
+                  <p className="mt-1 text-[11px] text-[#64748B]">
+                    Setting a new Login ID & Password automatically deactivates the previous branch login.
+                  </p>
+                </div>
+              )}
+
+              <Input
+                label="Representative / Manager Name"
+                value={loginForm.representativeName}
+                onChange={(e) => setLoginForm({ ...loginForm, representativeName: e.target.value })}
+                placeholder="e.g. Rajesh Kulkarni"
+              />
+
+              <Input
+                label="Branch Login ID (Email or Username) *"
+                type="text"
+                value={loginForm.loginId}
+                onChange={(e) => setLoginForm({ ...loginForm, loginId: e.target.value })}
+                placeholder="e.g. mainbranch or main@shivparvatiprint.in"
+                required
+              />
+
+              <Input
+                label="Branch Login Password (min 6 chars) *"
+                type="password"
+                minLength={6}
+                value={loginForm.password}
+                onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
+                placeholder="Enter password for branch representative"
+                required
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                {loginBranch?.loginEmail && !loginBranch.loginEmail.endsWith('@branch.shivparvati.in') ? (
+                  <Button type="button" size="sm" variant="outline" disabled={saving} onClick={handleSendReset}>
+                    Send Reset Email
+                  </Button>
+                ) : (
+                  <span />
+                )}
+                <div className="flex items-center gap-2">
+                  <Button type="button" variant="outline" onClick={() => setLoginBranch(null)}>
+                    Close
+                  </Button>
+                  <Button type="submit" disabled={saving}>
+                    <KeyRound className="size-4" />
+                    {saving ? 'Saving...' : 'Save Branch Login'}
+                  </Button>
+                </div>
+              </div>
+            </form>
+          )}
+        </div>
       </Modal>
     </AppShell>
   );

@@ -81,7 +81,10 @@ export default function ReportsPage() {
   const rangeOrders = useMemo(
     () =>
       scopedOrders.filter(
-        (o) => o.orderStatus !== 'Cancelled' && isDateInRange(o.orderDate, bounds.start, bounds.end)
+        (o) =>
+          o.orderStatus !== 'Cancelled' &&
+          o.billed !== false &&
+          isDateInRange(o.orderDate, bounds.start, bounds.end)
       ),
     [scopedOrders, bounds]
   );
@@ -129,7 +132,7 @@ export default function ReportsPage() {
 
   const monthlyChart = useMemo(() => {
     const map = new Map<string, { month: string; Revenue: number; Expenses: number }>();
-    for (const o of scopedOrders.filter((x) => x.orderStatus !== 'Cancelled')) {
+    for (const o of scopedOrders.filter((x) => x.orderStatus !== 'Cancelled' && x.billed !== false)) {
       const m = o.orderDate.slice(0, 7);
       const curr = map.get(m) || { month: m, Revenue: 0, Expenses: 0 };
       curr.Revenue += o.totalAmount;

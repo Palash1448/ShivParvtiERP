@@ -113,8 +113,11 @@ export default function TransfersPage() {
           size="sm"
           onClick={() => {
             setErr(null);
-            setFromBranchId(isSuperAdmin ? branches[0]?.id || 'branch-1' : profile?.branchId || 'branch-1');
-            setToBranchId(branches.find((b) => b.id !== fromBranchId)?.id || 'branch-2');
+            const nextFrom = isSuperAdmin
+              ? branches[0]?.id || 'branch-1'
+              : profile?.branchId || 'branch-1';
+            setFromBranchId(nextFrom);
+            setToBranchId(branches.find((b) => b.id !== nextFrom)?.id || 'branch-2');
             setInventoryId('');
             setModalOpen(true);
           }}

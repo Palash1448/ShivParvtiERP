@@ -21,7 +21,7 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (!loading && profile) {
-      router.replace('/');
+      router.replace('/services/give');
     }
   }, [loading, profile, router]);
 
@@ -34,7 +34,7 @@ export default function LoginPage() {
     try {
       if (mode === 'login') {
         await signIn(email, password);
-        router.replace('/');
+        router.replace('/services/give');
       } else {
         await registerOwner(name, email, password);
         if (seedAfterRegister) {
@@ -45,7 +45,7 @@ export default function LoginPage() {
             await seedDemoDatabase(auth.currentUser.uid, email.trim());
           }
         }
-        router.replace('/');
+        router.replace('/services/give');
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Authentication failed';

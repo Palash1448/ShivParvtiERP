@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Eye, FileDown, PlusCircle, Search } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import {
+  Badge,
   Button,
   Card,
   ConfirmDialog,
@@ -17,7 +18,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { useData } from '@/context/DataContext';
 import { downloadInvoicePDF } from '@/lib/exports';
-import { updateOrderStatus } from '@/lib/firestore-service';
+import { getJobItems, updateOrderStatus } from '@/lib/firestore-service';
 import { formatINR, formatIndianDate } from '@/lib/format';
 import { ORDER_STATUSES, SERVICE_CATEGORIES, type Order, type OrderStatus } from '@/types/erp';
 
@@ -218,7 +219,11 @@ export default function OrdersPage() {
                         )}
                       </td>
                       <td className="px-4 py-3">
-                        <PaymentStatusBadge status={o.paymentStatus} />
+                        {o.billed === false ? (
+                          <Badge tone="amber">Open Job (Unbilled)</Badge>
+                        ) : (
+                          <PaymentStatusBadge status={o.paymentStatus} />
+                        )}
                       </td>
                       <td className="px-4 py-3">
                         <select
@@ -236,6 +241,13 @@ export default function OrdersPage() {
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex items-center gap-1">
+                          {o.billed === false && (
+                            <Link href={`/services/give?jobId=${encodeURIComponent(o.id)}`}>
+                              <Button size="sm" variant="outline">
+                                Add / Bill
+                              </Button>
+                            </Link>
+                          )}
                           <Button
                             size="sm"
                             variant="ghost"
@@ -244,20 +256,22 @@ export default function OrdersPage() {
                           >
                             <Eye className="h-4 w-4" />
                           </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            title="Download Invoice PDF"
-                            onClick={() => {
-                              const inv = scopedInvoices.find((iv) => iv.orderId === o.id);
-                              if (inv) {
-                                const br = branches.find((b) => b.id === o.branchId);
-                                downloadInvoicePDF(inv, settings, br);
-                              }
-                            }}
-                          >
-                            <FileDown className="h-4 w-4" />
-                          </Button>
+                          {o.billed !== false && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              title="Download Invoice PDF"
+                              onClick={() => {
+                                const inv = scopedInvoices.find((iv) => iv.orderId === o.id);
+                                if (inv) {
+                                  const br = branches.find((b) => b.id === o.branchId);
+                                  downloadInvoicePDF(inv, settings, br);
+                                }
+                              }}
+                            >
+                              <FileDown className="h-4 w-4" />
+                            </Button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -299,9 +313,29 @@ export default function OrdersPage() {
               </div>
               <div className="flex items-center gap-2">
                 <OrderStatusBadge status={inspectOrder.orderStatus} />
-                <PaymentStatusBadge status={inspectOrder.paymentStatus} />
+                {inspectOrder.billed === false ? (
+                  <Badge tone="amber">Open Job (Unbilled)</Badge>
+                ) : (
+                  <PaymentStatusBadge status={inspectOrder.paymentStatus} />
+                )}
               </div>
             </div>
+
+            {getJobItems(inspectOrder).length > 1 && (
+              <div className="rounded-lg border border-[#E2E8F0] divide-y divide-[#E2E8F0] text-xs">
+                {getJobItems(inspectOrder).map((it) => (
+                  <div key={it.id} className="flex items-center justify-between px-3 py-2">
+                    <div>
+                      <span className="font-semibold text-[#1E293B]">{it.productName}</span>{' '}
+                      <span className="text-[#64748B]">
+                        ({it.quantity} × {formatINR(it.unitPrice)})
+                      </span>
+                    </div>
+                    <span className="font-semibold text-[#1E293B]">{formatINR(it.lineTotal)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div className="rounded-lg border border-[#E2E8F0] p-3">
@@ -339,10 +373,12 @@ export default function OrdersPage() {
                 <span className="text-[#64748B]">Discount</span>
                 <span>- {formatINR(inspectOrder.discount)}</span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-[#64748B]">GST ({inspectOrder.gstRate}%)</span>
-                <span>{formatINR(inspectOrder.gstAmount)}</span>
-              </div>
+              {(inspectOrder.gstAmount > 0 || inspectOrder.gstRate > 0) && (
+                <div className="flex justify-between">
+                  <span className="text-[#64748B]">GST ({inspectOrder.gstRate}%)</span>
+                  <span>{formatINR(inspectOrder.gstAmount)}</span>
+                </div>
+              )}
               <div className="flex justify-between border-t border-[#E2E8F0] pt-2 text-sm font-bold">
                 <span>Total Amount</span>
                 <span>{formatINR(inspectOrder.totalAmount)}</span>

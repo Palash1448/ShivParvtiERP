@@ -119,7 +119,9 @@ export function downloadInvoicePDF(
   doc.text(invoice.customerName, 14, 68);
   doc.setFontSize(9);
   if (invoice.customerCompany) doc.text(invoice.customerCompany, 14, 73);
-  doc.text(`Phone: ${invoice.customerPhone}`, 14, invoice.customerCompany ? 78 : 73);
+  if (invoice.customerPhone) {
+    doc.text(`Phone: ${invoice.customerPhone}`, 14, invoice.customerCompany ? 78 : 73);
+  }
   if (invoice.customerAddress) {
     doc.text(invoice.customerAddress, 14, invoice.customerCompany ? 83 : 78);
   }
@@ -133,19 +135,30 @@ export function downloadInvoicePDF(
   doc.setFontSize(10);
   doc.text(`Status: ${statusLabel}`, 196, 68, { align: 'right' });
 
+  const tableBody =
+    invoice.items && invoice.items.length > 0
+      ? invoice.items.map((item) => [
+          item.productName,
+          item.serviceGroup,
+          String(item.quantity),
+          pdfINR(item.unitPrice),
+          pdfINR(item.lineTotal),
+        ])
+      : [
+          [
+            invoice.productName,
+            invoice.serviceGroup,
+            String(invoice.quantity),
+            pdfINR(invoice.unitPrice),
+            pdfINR(invoice.subtotal),
+          ],
+        ];
+
   // Line item table
   autoTable(doc, {
     startY: 92,
     head: [['Description', 'Category', 'Qty', 'Unit Price', 'Line Total']],
-    body: [
-      [
-        invoice.productName,
-        invoice.serviceGroup,
-        String(invoice.quantity),
-        pdfINR(invoice.unitPrice),
-        pdfINR(invoice.subtotal),
-      ],
-    ],
+    body: tableBody,
     headStyles: { fillColor: [248, 250, 252], textColor: [30, 41, 59], lineColor: [226, 232, 240] },
     styles: { fontSize: 9.5, cellPadding: 4, textColor: [30, 41, 59] },
   });
@@ -162,24 +175,29 @@ export function downloadInvoicePDF(
   doc.text('Discount:', summaryXLabel, finalY + 6);
   doc.text(`- ${pdfINR(invoice.discount)}`, summaryXVal, finalY + 6, { align: 'right' });
 
-  doc.text(`GST (${invoice.gstRate}%):`, summaryXLabel, finalY + 12);
-  doc.text(pdfINR(invoice.gstAmount), summaryXVal, finalY + 12, { align: 'right' });
+  const hasGst = invoice.gstAmount > 0 || invoice.gstRate > 0;
+  let cursorY = finalY + 12;
+  if (hasGst) {
+    doc.text(`GST (${invoice.gstRate}%):`, summaryXLabel, cursorY);
+    doc.text(pdfINR(invoice.gstAmount), summaryXVal, cursorY, { align: 'right' });
+    cursorY += 6;
+  }
 
   doc.setDrawColor(226, 232, 240);
-  doc.line(summaryXLabel, finalY + 16, summaryXVal, finalY + 16);
+  doc.line(summaryXLabel, cursorY - 2, summaryXVal, cursorY - 2);
 
   doc.setFontSize(11);
-  doc.text('Total Amount:', summaryXLabel, finalY + 23);
-  doc.text(pdfINR(invoice.totalAmount), summaryXVal, finalY + 23, { align: 'right' });
+  doc.text('Total Amount:', summaryXLabel, cursorY + 5);
+  doc.text(pdfINR(invoice.totalAmount), summaryXVal, cursorY + 5, { align: 'right' });
 
   doc.setFontSize(9.5);
   doc.setTextColor(22, 163, 74);
-  doc.text('Paid Amount:', summaryXLabel, finalY + 30);
-  doc.text(pdfINR(invoice.paidAmount), summaryXVal, finalY + 30, { align: 'right' });
+  doc.text('Paid Amount:', summaryXLabel, cursorY + 12);
+  doc.text(pdfINR(invoice.paidAmount), summaryXVal, cursorY + 12, { align: 'right' });
 
   doc.setTextColor(invoice.remainingBalance > 0 ? 220 : 30, invoice.remainingBalance > 0 ? 38 : 41, 59);
-  doc.text('Balance Due:', summaryXLabel, finalY + 36);
-  doc.text(pdfINR(invoice.remainingBalance), summaryXVal, finalY + 36, { align: 'right' });
+  doc.text('Balance Due:', summaryXLabel, cursorY + 18);
+  doc.text(pdfINR(invoice.remainingBalance), summaryXVal, cursorY + 18, { align: 'right' });
 
   // Footer
   doc.setTextColor(100, 116, 139);
