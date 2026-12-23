@@ -1671,12 +1671,61 @@ export async function saveServiceCatalog(productPricing: BusinessSettings['produ
   }
 }
 
+const SETUP_LOCK_STORAGE_KEY = 'sp_super_admin_created';
+
+export async function isSuperAdminSetupCompleted(): Promise<boolean> {
+  if (!db) return false;
+  try {
+    const snap = await getDoc(doc(db, 'system', 'setup'));
+    if (snap.exists() && snap.data()?.superAdminCreated === true) {
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(SETUP_LOCK_STORAGE_KEY, '1');
+      }
+      return true;
+    }
+    return false;
+  } catch {
+    if (typeof window !== 'undefined' && localStorage.getItem(SETUP_LOCK_STORAGE_KEY) === '1') {
+      return true;
+    }
+    return false;
+  }
+}
+
+export async function markSuperAdminSetupCompleted(ownerUid: string): Promise<void> {
+  if (typeof window !== 'undefined') {
+    localStorage.setItem(SETUP_LOCK_STORAGE_KEY, '1');
+  }
+  if (!db) return;
+  try {
+    const setupRef = doc(db, 'system', 'setup');
+    const snap = await getDoc(setupRef);
+    if (!snap.exists()) {
+      await setDoc(setupRef, {
+        superAdminCreated: true,
+        ownerUid,
+        completedAt: new Date().toISOString(),
+      });
+    }
+  } catch {
+    // Ignore if updated firestore.rules are not yet deployed
+  }
+}
+
 export async function ensureSuperAdminBootstrap(userUid: string, email: string, name: string): Promise<UserProfile> {
   const firestore = requireDb();
   const userRef = doc(firestore, 'users', userUid);
   const existing = await getDoc(userRef);
   if (existing.exists()) {
-    return existing.data() as UserProfile;
+    const data = existing.data() as UserProfile;
+    if (data.role === 'super_admin') {
+      await markSuperAdminSetupCompleted(userUid);
+    }
+    return data;
+  }
+
+  if (await isSuperAdminSetupCompleted()) {
+    throw new Error('One-time Super Admin setup is disabled because a Super Admin already exists.');
   }
 
   const profile: UserProfile = {
@@ -1691,6 +1740,7 @@ export async function ensureSuperAdminBootstrap(userUid: string, email: string, 
     createdAt: new Date().toISOString(),
   };
   await setDoc(userRef, profile);
+  await markSuperAdminSetupCompleted(userUid);
   return profile;
 }
 

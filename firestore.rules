@@ -21,6 +21,10 @@ service cloud.firestore {
       return isActiveUser() && userData().role == 'super_admin';
     }
 
+    function setupCompleted() {
+      return exists(/databases/$(database)/documents/system/setup);
+    }
+
     function isBranchManager() {
       return isActiveUser() && userData().role == 'branch_manager';
     }
@@ -34,7 +38,7 @@ service cloud.firestore {
     }
 
     // Users collection: strict self-read, branch-team read, Super Admin full control.
-    // Allows initial bootstrap when the user creates their own first profile document,
+    // Allows initial bootstrap ONLY while one-time setup has not completed yet,
     // or Super Admin creates/updates any user profile.
     match /users/{uid} {
       allow read: if isSignedIn() && (
@@ -43,8 +47,13 @@ service cloud.firestore {
         (isActiveUser() && resource.data.branchId == userBranchId())
       );
       allow create: if isSignedIn() && (
-        (request.auth.uid == uid && !exists(/databases/$(database)/documents/users/$(uid))) ||
-        isSuperAdmin()
+        isSuperAdmin() ||
+        (
+          request.auth.uid == uid &&
+          !exists(/databases/$(database)/documents/users/$(uid)) &&
+          !setupCompleted() &&
+          request.resource.data.role == 'super_admin'
+        )
       );
       allow update: if isSuperAdmin() || (
         isActiveUser() &&
@@ -53,6 +62,15 @@ service cloud.firestore {
         request.resource.data.branchId == resource.data.branchId
       );
       allow delete: if isSuperAdmin();
+    }
+
+    // One-time Super Admin setup lock: readable before login, creatable once, immutable thereafter.
+    match /system/setup {
+      allow read: if true;
+      allow create: if isSignedIn() && !setupCompleted() &&
+        request.resource.data.superAdminCreated == true &&
+        (isSuperAdmin() || request.resource.data.ownerUid == request.auth.uid);
+      allow update, delete: if false;
     }
 
     match /branches/{branchId} {

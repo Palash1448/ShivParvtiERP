@@ -10,7 +10,11 @@ import {
 } from 'firebase/auth';
 import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { auth, db, isFirebaseConfigured } from '@/lib/firebase';
-import { ensureSuperAdminBootstrap } from '@/lib/firestore-service';
+import {
+  ensureSuperAdminBootstrap,
+  isSuperAdminSetupCompleted,
+  markSuperAdminSetupCompleted,
+} from '@/lib/firestore-service';
 import { toAuthEmail, type PermissionKey, type UserProfile } from '@/types/erp';
 
 interface AuthContextValue {
@@ -84,6 +88,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         const snap = await getDoc(userRef);
         if (!snap.exists()) {
+          if (await isSuperAdminSetupCompleted()) {
+            const notice = 'Account profile not found. Ask your Super Admin to set up your login.';
+            pendingAuthNoticeRef.current = notice;
+            await firebaseSignOut(auth!).catch(() => {});
+            setFirebaseUser(null);
+            setProfile(null);
+            setAuthError(notice);
+            setLoading(false);
+            return;
+          }
           const created = await ensureSuperAdminBootstrap(
             user.uid,
             user.email || '',
@@ -102,6 +116,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 setAuthError('Your account has been deactivated. Contact the administrator.');
                 setProfile(null);
               } else {
+                if (data.role === 'super_admin') {
+                  void markSuperAdminSetupCompleted(data.uid);
+                }
                 setProfile((prev) =>
                   prev &&
                   prev.uid === data.uid &&
@@ -149,9 +166,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const registerOwner = async (name: string, email: string, password: string) => {
     if (!auth) throw new Error('Firebase Auth is not configured.');
     setAuthError(null);
+    if (await isSuperAdminSetupCompleted()) {
+      throw new Error(
+        'One-time Super Admin setup is disabled because a Super Admin already exists. Please sign in.'
+      );
+    }
     pendingNameRef.current = name.trim();
     const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-    await ensureSuperAdminBootstrap(cred.user.uid, email.trim(), name.trim());
+    try {
+      await ensureSuperAdminBootstrap(cred.user.uid, email.trim(), name.trim());
+    } catch (err) {
+      await cred.user.delete().catch(() => {});
+      await firebaseSignOut(auth).catch(() => {});
+      throw err;
+    }
   };
 
   const signOut = async () => {

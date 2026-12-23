@@ -4,13 +4,15 @@ import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, CheckCircle2, Database, Lock, Sparkles } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
-import { seedDemoDatabase } from '@/lib/firestore-service';
+import { isSuperAdminSetupCompleted, seedDemoDatabase } from '@/lib/firestore-service';
 import { Button, Card, Input } from '@/components/ui';
 
 export default function LoginPage() {
   const router = useRouter();
   const { profile, loading, isConfigured, authError, signIn, registerOwner } = useAuth();
   const [mode, setMode] = useState<'login' | 'setup'>('login');
+  const [setupDisabled, setSetupDisabled] = useState<boolean>(true);
+  const [setupChecked, setSetupChecked] = useState<boolean>(false);
   const [name, setName] = useState('Palash Borgave');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -18,6 +20,20 @@ export default function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isConfigured) return;
+    let active = true;
+    isSuperAdminSetupCompleted().then((completed) => {
+      if (!active) return;
+      setSetupDisabled(completed);
+      setSetupChecked(true);
+      if (completed) setMode('login');
+    });
+    return () => {
+      active = false;
+    };
+  }, [isConfigured]);
 
   useEffect(() => {
     if (!loading && profile) {
@@ -36,10 +52,13 @@ export default function LoginPage() {
         await signIn(email, password);
         router.replace('/services/give');
       } else {
+        if (setupDisabled) {
+          throw new Error('One-time admin setup is disabled after Super Admin creation.');
+        }
         await registerOwner(name, email, password);
+        setSetupDisabled(true);
         if (seedAfterRegister) {
           setStatusMsg('Creating Super Admin profile & seeding 3 branches of demo data...');
-          // Wait briefly for auth currentUser
           const { auth } = await import('@/lib/firebase');
           if (auth?.currentUser) {
             await seedDemoDatabase(auth.currentUser.uid, email.trim());
@@ -112,17 +131,26 @@ NEXT_PUBLIC_FIREBASE_APP_ID=...`}
             </button>
             <button
               type="button"
+              disabled={setupDisabled || !setupChecked}
               onClick={() => {
+                if (setupDisabled) return;
                 setMode('setup');
                 setError(null);
               }}
-              className={`rounded-md py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                mode === 'setup'
-                  ? 'bg-white text-[#2563EB] shadow-xs'
-                  : 'text-[#64748B] hover:text-[#1E293B]'
+              className={`rounded-md py-2 text-xs font-semibold transition-colors ${
+                setupDisabled || !setupChecked
+                  ? 'text-[#94A3B8] cursor-not-allowed opacity-70'
+                  : mode === 'setup'
+                  ? 'bg-white text-[#2563EB] shadow-xs cursor-pointer'
+                  : 'text-[#64748B] hover:text-[#1E293B] cursor-pointer'
               }`}
+              title={
+                setupDisabled
+                  ? 'Disabled because Super Admin account is already created'
+                  : 'Create the initial Super Admin account'
+              }
             >
-              First-Time Owner Setup
+              {setupChecked && setupDisabled ? 'Setup Disabled (Admin Created)' : 'First-Time Owner Setup'}
             </button>
           </div>
 
