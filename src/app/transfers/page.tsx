@@ -28,7 +28,8 @@ export default function TransfersPage() {
   const { branches, inventory, stockTransfers } = useData();
 
   const [modalOpen, setModalOpen] = useState(false);
-  const [fromBranchId, setFromBranchId] = useState(profile?.branchId || 'branch-1');
+  const [selectedFromBranchId, setFromBranchId] = useState(profile?.branchId || 'branch-1');
+  const fromBranchId = isSuperAdmin ? selectedFromBranchId : profile?.branchId || selectedFromBranchId;
   const [toBranchId, setToBranchId] = useState('branch-2');
   const [inventoryId, setInventoryId] = useState('');
   const [quantity, setQuantity] = useState<NumInput>('');

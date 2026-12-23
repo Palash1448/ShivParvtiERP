@@ -37,7 +37,8 @@ export default function NewOrderPage() {
       : branches[0]?.id || 'branch-1'
     : profile?.branchId || 'branch-1';
 
-  const [branchId, setBranchId] = useState(initialBranchId);
+  const [selectedBranchId, setBranchId] = useState(initialBranchId);
+  const branchId = isSuperAdmin ? selectedBranchId : profile?.branchId || selectedBranchId;
   const [customerSearch, setCustomerSearch] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [quickNewCustomer, setQuickNewCustomer] = useState(false);
