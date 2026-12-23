@@ -275,8 +275,9 @@ export async function createOrderWithSideEffects(input: CreateOrderInput) {
   let lowStockTriggered: { itemName: string; newQty: number; minStock: number; unit: string } | null = null;
 
   await runTransaction(firestore, async (tx) => {
-    const custRef = doc(firestore, 'customers', input.customerId);
-    const custSnap = await tx.get(custRef);
+    const isRealCustomer = Boolean(input.customerId && input.customerId !== 'walk-in');
+    const custRef = isRealCustomer ? doc(firestore, 'customers', input.customerId) : null;
+    const custSnap = custRef ? await tx.get(custRef) : null;
 
     let invSnap = null;
     let invRef = null;
@@ -285,9 +286,10 @@ export async function createOrderWithSideEffects(input: CreateOrderInput) {
       invSnap = await tx.get(invRef);
     }
 
-    const empRef = input.assignedEmployeeId
-      ? doc(firestore, 'employees', input.assignedEmployeeId)
-      : null;
+    const empRef =
+      input.assignedEmployeeId && input.assignedEmployeeId.startsWith('emp')
+        ? doc(firestore, 'employees', input.assignedEmployeeId)
+        : null;
     const empSnap = empRef ? await tx.get(empRef) : null;
 
     const orderDoc: Order = {
@@ -385,7 +387,7 @@ export async function createOrderWithSideEffects(input: CreateOrderInput) {
       tx.set(doc(firestore, 'payments', paymentId), paymentDoc);
     }
 
-    if (custSnap.exists()) {
+    if (custRef && custSnap?.exists()) {
       const c = custSnap.data() as Customer;
       tx.update(custRef, {
         totalOrders: (c.totalOrders || 0) + 1,
@@ -669,8 +671,9 @@ export async function createBillForJob(params: {
 
   await runTransaction(firestore, async (tx) => {
     const jobRef = doc(firestore, 'orders', params.job.id);
-    const custRef = doc(firestore, 'customers', params.job.customerId);
-    const custSnap = await tx.get(custRef);
+    const isRealCustomer = Boolean(params.job.customerId && params.job.customerId !== 'walk-in');
+    const custRef = isRealCustomer ? doc(firestore, 'customers', params.job.customerId) : null;
+    const custSnap = custRef ? await tx.get(custRef) : null;
 
     let invRef = null;
     let invSnap = null;
@@ -679,9 +682,10 @@ export async function createBillForJob(params: {
       invSnap = await tx.get(invRef);
     }
 
-    const empRef = params.job.assignedEmployeeId
-      ? doc(firestore, 'employees', params.job.assignedEmployeeId)
-      : null;
+    const empRef =
+      params.job.assignedEmployeeId && params.job.assignedEmployeeId.startsWith('emp')
+        ? doc(firestore, 'employees', params.job.assignedEmployeeId)
+        : null;
     const empSnap = empRef ? await tx.get(empRef) : null;
 
     tx.update(jobRef, {
@@ -757,7 +761,7 @@ export async function createBillForJob(params: {
       tx.set(doc(firestore, 'payments', paymentId), paymentDoc);
     }
 
-    if (custSnap.exists()) {
+    if (custRef && custSnap?.exists()) {
       const c = custSnap.data() as Customer;
       tx.update(custRef, {
         totalOrders: (c.totalOrders || 0) + 1,
@@ -945,8 +949,9 @@ export async function recordOrderPayment(params: {
   await runTransaction(firestore, async (tx) => {
     const orderRef = doc(firestore, 'orders', order.id);
     const orderSnap = await tx.get(orderRef);
-    const custRef = doc(firestore, 'customers', order.customerId);
-    const custSnap = await tx.get(custRef);
+    const isRealCustomer = Boolean(order.customerId && order.customerId !== 'walk-in');
+    const custRef = isRealCustomer ? doc(firestore, 'customers', order.customerId) : null;
+    const custSnap = custRef ? await tx.get(custRef) : null;
     const invRef = invoice ? doc(firestore, 'invoices', invoice.id) : null;
 
     const currentOrder = (orderSnap.data() as Order) || order;
@@ -969,7 +974,7 @@ export async function recordOrderPayment(params: {
       });
     }
 
-    if (custSnap.exists()) {
+    if (custRef && custSnap?.exists()) {
       const cust = custSnap.data() as Customer;
       tx.update(custRef, {
         outstandingBalance: Math.max(0, Math.round(((cust.outstandingBalance || 0) - cleanAmount) * 100) / 100),

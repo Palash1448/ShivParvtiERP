@@ -88,7 +88,9 @@ service cloud.firestore {
     }
 
     match /employees/{empId} {
-      allow read: if isSuperAdmin() || (isActiveUser() && resource.data.branchId == userBranchId());
+      allow read: if isSuperAdmin() || (
+        isActiveUser() && (resource == null || resource.data.branchId == userBranchId())
+      );
       allow create, delete: if isSuperAdmin();
       allow update: if isSuperAdmin() || (
         isActiveUser() &&
@@ -100,7 +102,7 @@ service cloud.firestore {
 
     // Branch-isolated operational collections
     match /customers/{docId} {
-      allow read: if canAccessBranch(resource.data.branchId);
+      allow read: if resource == null ? isActiveUser() : canAccessBranch(resource.data.branchId);
       allow create: if canAccessBranch(request.resource.data.branchId);
       allow update: if canAccessBranch(resource.data.branchId) && canAccessBranch(request.resource.data.branchId);
       allow delete: if isSuperAdmin() || (isBranchManager() && resource.data.branchId == userBranchId());
