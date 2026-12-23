@@ -11,7 +11,7 @@ export default function LoginPage() {
   const router = useRouter();
   const { profile, loading, isConfigured, authError, signIn, registerOwner } = useAuth();
   const [mode, setMode] = useState<'login' | 'setup'>('login');
-  const [setupDisabled, setSetupDisabled] = useState<boolean>(true);
+  const [setupDisabled, setSetupDisabled] = useState<boolean>(false);
   const [setupChecked, setSetupChecked] = useState<boolean>(false);
   const [name, setName] = useState('Palash Borgave');
   const [email, setEmail] = useState('');
