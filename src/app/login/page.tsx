@@ -7,6 +7,27 @@ import { useAuth } from '@/context/AuthContext';
 import { isSuperAdminSetupCompleted, seedDemoDatabase } from '@/lib/firestore-service';
 import { Button, Card, Input } from '@/components/ui';
 
+function friendlyAuthError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : 'Authentication failed';
+  if (
+    raw.includes('auth/invalid-credential') ||
+    raw.includes('auth/wrong-password') ||
+    raw.includes('auth/user-not-found')
+  ) {
+    return 'Invalid Login ID / Email or password. If the account was deleted, recreate it via First-Time Owner Setup (for Super Admin) or Branches (for branch staff).';
+  }
+  if (raw.includes('auth/email-already-in-use')) {
+    return 'This email is already registered in Firebase Authentication. Sign in instead or use a new email.';
+  }
+  if (raw.includes('auth/too-many-requests')) {
+    return 'Too many failed sign-in attempts. Wait a few minutes and try again.';
+  }
+  if (raw.includes('auth/user-disabled')) {
+    return 'This account has been disabled in Firebase Authentication.';
+  }
+  return raw;
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const { profile, loading, isConfigured, authError, signIn, registerOwner } = useAuth();
@@ -67,8 +88,7 @@ export default function LoginPage() {
         router.replace('/services/give');
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Authentication failed';
-      setError(msg);
+      setError(friendlyAuthError(err));
     } finally {
       setSubmitting(false);
     }
