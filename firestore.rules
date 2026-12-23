@@ -22,7 +22,7 @@ service cloud.firestore {
     }
 
     function setupCompleted() {
-      return exists(/databases/$(database)/documents/system/setup_v2);
+      return exists(/databases/$(database)/documents/system/admin_lock);
     }
 
     function isBranchManager() {
@@ -65,7 +65,7 @@ service cloud.firestore {
     }
 
     // One-time Super Admin setup lock: readable before login, creatable once, immutable thereafter.
-    match /system/setup_v2 {
+    match /system/admin_lock {
       allow read: if true;
       allow create: if isSignedIn() && !setupCompleted() &&
         request.resource.data.superAdminCreated == true &&

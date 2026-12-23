@@ -1609,41 +1609,29 @@ export async function saveServiceCatalog(productPricing: BusinessSettings['produ
   }
 }
 
-const SETUP_LOCK_STORAGE_KEY = 'sp_owner_setup_v2';
-const LEGACY_SETUP_LOCK_KEY = 'sp_super_admin_created';
+const ADMIN_LOCK_DOC_ID = 'admin_lock';
 
 export async function isSuperAdminSetupCompleted(): Promise<boolean> {
   if (typeof window !== 'undefined') {
-    localStorage.removeItem(LEGACY_SETUP_LOCK_KEY);
+    localStorage.removeItem('sp_super_admin_created');
+    localStorage.removeItem('sp_owner_setup_v2');
   }
   if (!db) return false;
   try {
-    const snap = await getDoc(doc(db, 'system', 'setup_v2'));
-    if (snap.exists() && snap.data()?.superAdminCreated === true) {
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(SETUP_LOCK_STORAGE_KEY, '1');
-      }
-      return true;
-    }
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem(SETUP_LOCK_STORAGE_KEY);
-    }
-    return false;
+    const snap = await Promise.race([
+      getDoc(doc(db, 'system', ADMIN_LOCK_DOC_ID)),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
+    ]);
+    return Boolean(snap && snap.exists() && snap.data()?.superAdminCreated === true);
   } catch {
-    if (typeof window !== 'undefined' && localStorage.getItem(SETUP_LOCK_STORAGE_KEY) === '1') {
-      return true;
-    }
     return false;
   }
 }
 
 export async function markSuperAdminSetupCompleted(ownerUid: string): Promise<void> {
-  if (typeof window !== 'undefined') {
-    localStorage.setItem(SETUP_LOCK_STORAGE_KEY, '1');
-  }
   if (!db) return;
   try {
-    const setupRef = doc(db, 'system', 'setup_v2');
+    const setupRef = doc(db, 'system', ADMIN_LOCK_DOC_ID);
     const snap = await getDoc(setupRef);
     if (!snap.exists()) {
       await setDoc(setupRef, {

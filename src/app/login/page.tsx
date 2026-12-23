@@ -33,7 +33,6 @@ export default function LoginPage() {
   const { profile, loading, isConfigured, authError, signIn, registerOwner } = useAuth();
   const [mode, setMode] = useState<'login' | 'setup'>('login');
   const [setupDisabled, setSetupDisabled] = useState<boolean>(false);
-  const [setupChecked, setSetupChecked] = useState<boolean>(false);
   const [name, setName] = useState('Palash Borgave');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -48,7 +47,6 @@ export default function LoginPage() {
     isSuperAdminSetupCompleted().then((completed) => {
       if (!active) return;
       setSetupDisabled(completed);
-      setSetupChecked(true);
       if (completed) setMode('login');
     });
     return () => {
@@ -151,14 +149,14 @@ NEXT_PUBLIC_FIREBASE_APP_ID=...`}
             </button>
             <button
               type="button"
-              disabled={setupDisabled || !setupChecked}
+              disabled={setupDisabled}
               onClick={() => {
                 if (setupDisabled) return;
                 setMode('setup');
                 setError(null);
               }}
               className={`rounded-md py-2 text-xs font-semibold transition-colors ${
-                setupDisabled || !setupChecked
+                setupDisabled
                   ? 'text-[#94A3B8] cursor-not-allowed opacity-70'
                   : mode === 'setup'
                   ? 'bg-white text-[#2563EB] shadow-xs cursor-pointer'
@@ -170,7 +168,7 @@ NEXT_PUBLIC_FIREBASE_APP_ID=...`}
                   : 'Create the initial Super Admin account'
               }
             >
-              {setupChecked && setupDisabled ? 'Setup Disabled (Admin Created)' : 'First-Time Owner Setup'}
+              {setupDisabled ? 'Setup Disabled (Admin Created)' : 'First-Time Owner Setup'}
             </button>
           </div>
 
