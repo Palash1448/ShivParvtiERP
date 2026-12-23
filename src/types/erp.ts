@@ -241,11 +241,33 @@ export interface Customer {
   companyName: string;
   gstin?: string;
   address: string;
+  isSpecialCustomer?: boolean;
+  specialRates?: Record<string, number>;
   totalOrders: number;
   totalPurchaseAmount: number;
   outstandingBalance: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export function getEffectiveServiceRate(
+  customer: Customer | undefined,
+  serviceName: string,
+  defaultRate: number
+): { rate: number; isSpecial: boolean } {
+  const rates = customer?.specialRates;
+  if (rates && serviceName) {
+    if (typeof rates[serviceName] === 'number') {
+      return { rate: rates[serviceName], isSpecial: true };
+    }
+    const lower = serviceName.trim().toLowerCase();
+    for (const [k, v] of Object.entries(rates)) {
+      if (k.trim().toLowerCase() === lower && typeof v === 'number') {
+        return { rate: v, isSpecial: true };
+      }
+    }
+  }
+  return { rate: defaultRate, isSpecial: false };
 }
 
 export interface InventoryItem {

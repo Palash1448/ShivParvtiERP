@@ -1,13 +1,15 @@
 'use client';
 
-import React, { useState } from 'react';
-import { CheckCircle2, Download, Plus, Save, Trash2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { CheckCircle2, Download, Plus, Save, Search, Trash2 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
-import { Button, Card, CardHeader, Input, Select, Textarea } from '@/components/ui';
+import { SpecialRatesEditor } from '@/components/SpecialRatesEditor';
+import { Badge, Button, Card, CardHeader, Input, Select, Textarea } from '@/components/ui';
 import { useAuth } from '@/context/AuthContext';
 import { useData } from '@/context/DataContext';
 import { exportToExcel } from '@/lib/exports';
 import { saveBusinessSettings, uid } from '@/lib/firestore-service';
+import { parseNumInput, type NumInput } from '@/lib/format';
 import {
   getCatalogProductsByGroup,
   ROLE_LABELS,
@@ -32,10 +34,23 @@ export default function SettingsPage() {
     expenses,
   } = useData();
 
-  const [draft, setDraft] = useState<BusinessSettings | null>(null);
-  const form = draft ?? settings;
+  type ProductPricingDraft = Omit<ProductPricingConfig, 'defaultUnitPrice'> & {
+    defaultUnitPrice: NumInput;
+  };
+  type SettingsDraft = Omit<
+    BusinessSettings,
+    'defaultGstRate' | 'highExpenseThreshold' | 'deliveryReminderDays' | 'productPricing'
+  > & {
+    defaultGstRate: NumInput;
+    highExpenseThreshold: NumInput;
+    deliveryReminderDays: NumInput;
+    productPricing: ProductPricingDraft[];
+  };
+
+  const [draft, setDraft] = useState<SettingsDraft | null>(null);
+  const form: SettingsDraft = draft ?? settings;
   const setForm = (
-    updater: BusinessSettings | ((prev: BusinessSettings) => BusinessSettings)
+    updater: SettingsDraft | ((prev: SettingsDraft) => SettingsDraft)
   ) => {
     setDraft((prev) => {
       const base = prev ?? settings;
@@ -44,6 +59,31 @@ export default function SettingsPage() {
   };
   const [saving, setSaving] = useState(false);
   const [savedBanner, setSavedBanner] = useState(false);
+  const [specialCustSearch, setSpecialCustSearch] = useState('');
+  const [selectedSpecialCustomerId, setSelectedSpecialCustomerId] = useState('');
+
+  const filteredSpecialCustomers = useMemo(() => {
+    const q = specialCustSearch.trim().toLowerCase();
+    return customers.filter(
+      (c) =>
+        !q ||
+        c.name.toLowerCase().includes(q) ||
+        c.phone.includes(q) ||
+        c.companyName.toLowerCase().includes(q)
+    );
+  }, [customers, specialCustSearch]);
+
+  const specialCustomers = useMemo(
+    () =>
+      customers.filter(
+        (c) => c.specialRates && Object.keys(c.specialRates).length > 0
+      ),
+    [customers]
+  );
+
+  const selectedSpecialCustomer =
+    customers.find((c) => c.id === selectedSpecialCustomerId) ||
+    filteredSpecialCustomers[0];
 
   if (!isSuperAdmin) {
     return (
@@ -70,7 +110,17 @@ export default function SettingsPage() {
     setSaving(true);
     setSavedBanner(false);
     try {
-      await saveBusinessSettings(form);
+      const normalized: BusinessSettings = {
+        ...form,
+        defaultGstRate: Math.max(0, Number(form.defaultGstRate) || 0),
+        highExpenseThreshold: Math.max(0, Number(form.highExpenseThreshold) || 0),
+        deliveryReminderDays: Math.max(1, Number(form.deliveryReminderDays) || 1),
+        productPricing: (form.productPricing || []).map((row) => ({
+          ...row,
+          defaultUnitPrice: Math.max(0, Number(row.defaultUnitPrice) || 0),
+        })),
+      };
+      await saveBusinessSettings(normalized);
       setSavedBanner(true);
       setTimeout(() => setSavedBanner(false), 3000);
     } finally {
@@ -79,11 +129,11 @@ export default function SettingsPage() {
   };
 
   const addPricingRow = () => {
-    const newRow: ProductPricingConfig = {
+    const newRow: ProductPricingDraft = {
       id: uid('pp'),
       serviceGroup: 'Printing Services',
       productName: 'Business Cards',
-      defaultUnitPrice: 2.5,
+      defaultUnitPrice: '',
       unitLabel: 'per unit',
       defaultMaterial: '',
     };
@@ -202,8 +252,11 @@ export default function SettingsPage() {
                 min={0}
                 max={28}
                 disabled={!form.gstEnabled}
+                placeholder="0"
                 value={form.defaultGstRate}
-                onChange={(e) => setForm({ ...form, defaultGstRate: Number(e.target.value) })}
+                onChange={(e) =>
+                  setForm({ ...form, defaultGstRate: parseNumInput(e.target.value, 0) })
+                }
               />
             </div>
 
@@ -266,18 +319,27 @@ export default function SettingsPage() {
               <Input
                 label="High Expense Alert (₹)"
                 type="number"
+                min={0}
+                placeholder="0"
                 value={form.highExpenseThreshold}
                 onChange={(e) =>
-                  setForm({ ...form, highExpenseThreshold: Number(e.target.value) })
+                  setForm({
+                    ...form,
+                    highExpenseThreshold: parseNumInput(e.target.value, 0),
+                  })
                 }
               />
               <Input
                 label="Delivery Reminder (Days)"
                 type="number"
                 min={1}
+                placeholder="1"
                 value={form.deliveryReminderDays}
                 onChange={(e) =>
-                  setForm({ ...form, deliveryReminderDays: Number(e.target.value) })
+                  setForm({
+                    ...form,
+                    deliveryReminderDays: parseNumInput(e.target.value, 0),
+                  })
                 }
               />
             </div>
@@ -342,7 +404,7 @@ export default function SettingsPage() {
                     value={row.productName}
                     onChange={(e) => updatePricingRow(row.id, { productName: e.target.value })}
                   >
-                    {getCatalogProductsByGroup(form.productPricing, row.serviceGroup).map((p) => (
+                    {getCatalogProductsByGroup(settings.productPricing, row.serviceGroup).map((p) => (
                       <option key={p} value={p}>
                         {p}
                       </option>
@@ -354,9 +416,18 @@ export default function SettingsPage() {
                     label="Unit Price (₹)"
                     type="number"
                     step="0.01"
+                    min={0}
+                    placeholder="0.00"
                     value={row.defaultUnitPrice}
                     onChange={(e) =>
-                      updatePricingRow(row.id, { defaultUnitPrice: Number(e.target.value) })
+                      setForm((prev) => ({
+                        ...prev,
+                        productPricing: (prev.productPricing || []).map((r) =>
+                          r.id === row.id
+                            ? { ...r, defaultUnitPrice: parseNumInput(e.target.value, 0) }
+                            : r
+                        ),
+                      }))
                     }
                   />
                 </div>
@@ -391,6 +462,96 @@ export default function SettingsPage() {
           </Button>
         </div>
       </form>
+
+      {/* Special Customer Rates (Super Admin Only) */}
+      <Card>
+        <CardHeader
+          title="Special Customer Rates"
+          subtitle="Set custom per-service or per-sq.ft rates for VIP / contract / corporate customers across all branches"
+        />
+        <div className="p-5 space-y-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="relative">
+              <Search className="absolute left-3 top-2.5 size-4 text-[#64748B]" />
+              <input
+                type="text"
+                value={specialCustSearch}
+                onChange={(e) => setSpecialCustSearch(e.target.value)}
+                placeholder="Search customer by name, phone, or company..."
+                className="w-full rounded-lg border border-[#E2E8F0] bg-white py-2 pr-3 pl-9 text-sm focus:border-[#2563EB] focus:outline-none"
+              />
+            </div>
+            <Select
+              value={selectedSpecialCustomer?.id || ''}
+              onChange={(e) => setSelectedSpecialCustomerId(e.target.value)}
+            >
+              <option value="">
+                -- Select customer ({filteredSpecialCustomers.length}) --
+              </option>
+              {filteredSpecialCustomers.map((c) => {
+                const count = Object.keys(c.specialRates || {}).length;
+                const branchName = branches.find((b) => b.id === c.branchId)?.name || c.branchId;
+                return (
+                  <option key={c.id} value={c.id}>
+                    {c.name} — {c.phone} ({branchName})
+                    {count > 0 ? ` [${count} special]` : ''}
+                  </option>
+                );
+              })}
+            </Select>
+          </div>
+
+          {selectedSpecialCustomer && (
+            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-sm font-semibold text-[#1E293B]">
+                    {selectedSpecialCustomer.name}
+                  </p>
+                  <p className="text-xs text-[#64748B]">
+                    {selectedSpecialCustomer.phone}
+                    {selectedSpecialCustomer.companyName
+                      ? ` · ${selectedSpecialCustomer.companyName}`
+                      : ''}
+                  </p>
+                </div>
+                <Badge tone="blue">
+                  {branches.find((b) => b.id === selectedSpecialCustomer.branchId)?.name ||
+                    selectedSpecialCustomer.branchId}
+                </Badge>
+              </div>
+              <SpecialRatesEditor
+                customer={selectedSpecialCustomer}
+                services={settings.productPricing || []}
+              />
+            </div>
+          )}
+
+          {specialCustomers.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-wide text-[#64748B]">
+                Customers with Special Rates ({specialCustomers.length})
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {specialCustomers.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setSelectedSpecialCustomerId(c.id)}
+                    className={`rounded-lg border px-3 py-1.5 text-xs transition-colors cursor-pointer ${
+                      selectedSpecialCustomer?.id === c.id
+                        ? 'border-[#2563EB] bg-blue-50 text-[#2563EB] font-semibold'
+                        : 'border-[#E2E8F0] bg-white text-[#1E293B] hover:border-[#94A3B8]'
+                    }`}
+                  >
+                    {c.name} ({Object.keys(c.specialRates || {}).length} rates)
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </Card>
 
       {/* Role Reference & Backup */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">

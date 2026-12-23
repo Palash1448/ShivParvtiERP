@@ -20,7 +20,7 @@ import {
   createStockTransferRequest,
   rejectStockTransfer,
 } from '@/lib/firestore-service';
-import { formatIndianDateTime } from '@/lib/format';
+import { formatIndianDateTime, parseNumInput, type NumInput } from '@/lib/format';
 import type { StockTransfer } from '@/types/erp';
 
 export default function TransfersPage() {
@@ -31,7 +31,7 @@ export default function TransfersPage() {
   const [fromBranchId, setFromBranchId] = useState(profile?.branchId || 'branch-1');
   const [toBranchId, setToBranchId] = useState('branch-2');
   const [inventoryId, setInventoryId] = useState('');
-  const [quantity, setQuantity] = useState(1);
+  const [quantity, setQuantity] = useState<NumInput>('');
   const [note, setNote] = useState('');
   const [autoComplete, setAutoComplete] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -57,7 +57,12 @@ export default function TransfersPage() {
       setErr('Source and destination branches must be different.');
       return;
     }
-    if (quantity > selectedItem.quantity) {
+    const qty = Number(quantity) || 0;
+    if (qty < 1) {
+      setErr('Enter quantity (minimum 1).');
+      return;
+    }
+    if (qty > selectedItem.quantity) {
       setErr(`Only ${selectedItem.quantity} ${selectedItem.unit} available in source branch.`);
       return;
     }
@@ -71,14 +76,14 @@ export default function TransfersPage() {
         fromBranch,
         toBranch,
         item: selectedItem,
-        quantity,
+        quantity: qty,
         note: note.trim() || 'Inter-branch stock balancing',
         actor: profile,
         autoComplete: isSuperAdmin && autoComplete,
       });
       setModalOpen(false);
       setNote('');
-      setQuantity(1);
+      setQuantity('');
     } catch (error) {
       setErr(error instanceof Error ? error.message : 'Transfer failed');
     } finally {
@@ -278,8 +283,9 @@ export default function TransfersPage() {
             type="number"
             min={1}
             max={selectedItem?.quantity || 9999}
+            placeholder="Enter qty"
             value={quantity}
-            onChange={(e) => setQuantity(Math.max(1, Number(e.target.value)))}
+            onChange={(e) => setQuantity(parseNumInput(e.target.value, 0))}
             required
           />
 

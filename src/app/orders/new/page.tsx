@@ -13,9 +13,10 @@ import {
   saveCustomer,
   uid,
 } from '@/lib/firestore-service';
-import { calculateOrderTotals, formatINR, todayIST } from '@/lib/format';
+import { calculateOrderTotals, formatINR, parseNumInput, todayIST, type NumInput } from '@/lib/format';
 import {
   getCatalogProductsByGroup,
+  getEffectiveServiceRate,
   ORDER_STATUSES,
   PAYMENT_MODES,
   SERVICE_CATEGORIES,
@@ -49,15 +50,16 @@ export default function NewOrderPage() {
 
   const [serviceGroup, setServiceGroup] = useState<ServiceGroup>('Printing Services');
   const [productName, setProductName] = useState<string>(SERVICE_CATEGORIES['Printing Services'][0]);
-  const [quantity, setQuantity] = useState<number>(100);
+  const [quantity, setQuantity] = useState<NumInput>('');
   const [printSide, setPrintSide] = useState<'single' | 'both'>('single');
-  const [unitPrice, setUnitPrice] = useState<number>(2.5);
-  const [discount, setDiscount] = useState<number>(0);
-  const [customGstRate, setCustomGstRate] = useState<number | null>(null);
+  const [unitPrice, setUnitPrice] = useState<NumInput>('');
+  const [discount, setDiscount] = useState<NumInput>('');
+  const [customGstRate, setCustomGstRate] = useState<NumInput | null>(null);
+  const gstInputValue: NumInput = customGstRate !== null ? customGstRate : (settings.defaultGstRate ?? 18);
   const effectiveGstRate = settings.gstEnabled
-    ? (customGstRate ?? settings.defaultGstRate ?? 18)
+    ? Math.max(0, Number(gstInputValue) || 0)
     : 0;
-  const [advancePayment, setAdvancePayment] = useState<number>(0);
+  const [advancePayment, setAdvancePayment] = useState<NumInput>('');
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('UPI');
 
   const [specifications, setSpecifications] = useState('');
@@ -69,7 +71,7 @@ export default function NewOrderPage() {
   const [assignedEmployeeId, setAssignedEmployeeId] = useState('');
   const [orderStatus, setOrderStatus] = useState<OrderStatus>('New Order');
   const [inventoryItemId, setInventoryItemId] = useState('');
-  const [inventoryConsumeQty, setInventoryConsumeQty] = useState<number>(1);
+  const [inventoryConsumeQty, setInventoryConsumeQty] = useState<NumInput>('');
   const [internalNotes, setInternalNotes] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
@@ -116,23 +118,36 @@ export default function NewOrderPage() {
     const firstProd = getCatalogProductsByGroup(settings.productPricing, group)[0];
     setProductName(firstProd);
     const preset = settings.productPricing?.find((p) => p.productName === firstProd);
-    if (preset) {
-      setUnitPrice(preset.defaultUnitPrice);
-      setMaterialDetails(preset.defaultMaterial);
-    }
+    const baseRate = preset ? preset.defaultUnitPrice : Math.max(0, Number(unitPrice) || 0);
+    const { rate } = getEffectiveServiceRate(selectedCustomer, firstProd, baseRate);
+    setUnitPrice(rate > 0 ? rate : '');
+    if (preset) setMaterialDetails(preset.defaultMaterial);
   };
 
   const handleProductChange = (prod: string) => {
     setProductName(prod);
     const preset = settings.productPricing?.find((p) => p.productName === prod);
-    if (preset) {
-      setUnitPrice(preset.defaultUnitPrice);
-      setMaterialDetails(preset.defaultMaterial);
-    }
+    const baseRate = preset ? preset.defaultUnitPrice : Math.max(0, Number(unitPrice) || 0);
+    const { rate } = getEffectiveServiceRate(selectedCustomer, prod, baseRate);
+    setUnitPrice(rate > 0 ? rate : '');
+    if (preset) setMaterialDetails(preset.defaultMaterial);
   };
 
   const submitOrder = async (mode: 'job' | 'direct_bill') => {
     if (!profile) return;
+    const qty = Number(quantity) || 0;
+    if (qty < 1) {
+      setError('Enter quantity (minimum 1).');
+      return;
+    }
+    if (unitPrice === '') {
+      setError('Enter unit price.');
+      return;
+    }
+    const price = Math.max(0, Number(unitPrice) || 0);
+    const disc = Math.max(0, Number(discount) || 0);
+    const adv = Math.max(0, Number(advancePayment) || 0);
+    const stockQty = inventoryItemId ? Math.max(1, Number(inventoryConsumeQty) || 1) : undefined;
     setError(null);
     setSubmitting(true);
 
@@ -191,15 +206,15 @@ export default function NewOrderPage() {
           customerAddress: custAddress,
           serviceGroup,
           productName,
-          quantity,
+          quantity: qty,
           specifications,
           materialDetails,
           printingDetails: finalPrintingDetails,
           designRequirements,
-          unitPrice,
-          discount,
+          unitPrice: price,
+          discount: disc,
           gstRate: effectiveGstRate,
-          advancePayment,
+          advancePayment: adv,
           paymentMode,
           orderDate,
           expectedDeliveryDate,
@@ -207,7 +222,7 @@ export default function NewOrderPage() {
           assignedEmployeeName: emp?.name || profile.name,
           orderStatus,
           inventoryItemId: inventoryItemId || undefined,
-          inventoryConsumeQty: inventoryItemId ? inventoryConsumeQty : undefined,
+          inventoryConsumeQty: stockQty,
           internalNotes,
           orderPrefix: settings.orderPrefix || 'ORD',
           invoicePrefix: settings.invoicePrefix || 'INV',
@@ -227,19 +242,19 @@ export default function NewOrderPage() {
             id: uid('item'),
             serviceGroup,
             productName,
-            quantity,
-            unitPrice,
-            lineTotal: Math.round(quantity * unitPrice * 100) / 100,
+            quantity: qty,
+            unitPrice: price,
+            lineTotal: Math.round(qty * price * 100) / 100,
             specifications,
             materialDetails,
             printingDetails: finalPrintingDetails,
           },
-          discount,
+          discount: disc,
           gstRate: effectiveGstRate,
           assignedEmployeeId: emp?.id || profile.uid,
           assignedEmployeeName: emp?.name || profile.name,
           inventoryItemId: inventoryItemId || undefined,
-          inventoryConsumeQty: inventoryItemId ? inventoryConsumeQty : undefined,
+          inventoryConsumeQty: stockQty,
           internalNotes,
           orderPrefix: settings.orderPrefix || 'ORD',
           actor: profile,
@@ -263,7 +278,7 @@ export default function NewOrderPage() {
       title="Create New Order"
       subtitle="Fast counter order booking with instant invoice & balance calculation"
     >
-      <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-6 lg:grid-cols-3 lg:items-start">
         <div className="space-y-6 lg:col-span-2">
           {error && (
             <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-[#DC2626]">
@@ -325,7 +340,15 @@ export default function NewOrderPage() {
                   <Select
                     label="Select Customer *"
                     value={selectedCustomerId}
-                    onChange={(e) => setSelectedCustomerId(e.target.value)}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSelectedCustomerId(nextId);
+                      const nextCust = customers.find((c) => c.id === nextId);
+                      const preset = settings.productPricing?.find((p) => p.productName === productName);
+                      const baseRate = preset ? preset.defaultUnitPrice : Math.max(0, Number(unitPrice) || 0);
+                      const { rate } = getEffectiveServiceRate(nextCust, productName, baseRate);
+                      setUnitPrice(rate > 0 ? rate : '');
+                    }}
                     required={!quickNewCustomer}
                   >
                     <option value="">-- Choose customer ({branchCustomers.length} found) --</option>
@@ -438,8 +461,9 @@ export default function NewOrderPage() {
                   label="Quantity *"
                   type="number"
                   min={1}
+                  placeholder="Enter qty"
                   value={quantity}
-                  onChange={(e) => setQuantity(Math.max(1, Number(e.target.value)))}
+                  onChange={(e) => setQuantity(parseNumInput(e.target.value, 0))}
                   required
                 />
                 <Input
@@ -447,8 +471,9 @@ export default function NewOrderPage() {
                   type="number"
                   step="0.01"
                   min={0}
+                  placeholder="0.00"
                   value={unitPrice}
-                  onChange={(e) => setUnitPrice(Math.max(0, Number(e.target.value)))}
+                  onChange={(e) => setUnitPrice(parseNumInput(e.target.value, 0))}
                   required
                 />
                 <Input
@@ -456,8 +481,9 @@ export default function NewOrderPage() {
                   type="number"
                   step="0.01"
                   min={0}
+                  placeholder="0.00"
                   value={discount}
-                  onChange={(e) => setDiscount(Math.max(0, Number(e.target.value)))}
+                  onChange={(e) => setDiscount(parseNumInput(e.target.value, 0))}
                 />
               </div>
 
@@ -557,8 +583,9 @@ export default function NewOrderPage() {
                   type="number"
                   min={1}
                   disabled={!inventoryItemId}
+                  placeholder="1"
                   value={inventoryConsumeQty}
-                  onChange={(e) => setInventoryConsumeQty(Math.max(1, Number(e.target.value)))}
+                  onChange={(e) => setInventoryConsumeQty(parseNumInput(e.target.value, 0))}
                 />
               </div>
 
@@ -574,8 +601,8 @@ export default function NewOrderPage() {
         </div>
 
         {/* Sticky Billing Summary */}
-        <div className="space-y-4">
-          <Card className="sticky top-20 p-5 space-y-4">
+        <div className="space-y-4 lg:sticky lg:top-20 lg:self-start">
+          <Card className="p-5 space-y-4 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
             <h3 className="text-base font-semibold text-[#1E293B] border-b border-[#E2E8F0] pb-3">
               Order & Payment Summary
             </h3>
@@ -588,8 +615,9 @@ export default function NewOrderPage() {
                     type="number"
                     min={0}
                     max={28}
-                    value={effectiveGstRate}
-                    onChange={(e) => setCustomGstRate(Math.max(0, Number(e.target.value)))}
+                    placeholder="0"
+                    value={gstInputValue}
+                    onChange={(e) => setCustomGstRate(parseNumInput(e.target.value, 0))}
                   />
                 )}
                 <Select
@@ -611,8 +639,9 @@ export default function NewOrderPage() {
                 step="0.01"
                 min={0}
                 max={totals.totalAmount}
+                placeholder="0.00"
                 value={advancePayment}
-                onChange={(e) => setAdvancePayment(Math.max(0, Number(e.target.value)))}
+                onChange={(e) => setAdvancePayment(parseNumInput(e.target.value, 0))}
               />
 
               <div className="flex gap-2">
@@ -639,7 +668,7 @@ export default function NewOrderPage() {
 
             <div className="space-y-2 border-t border-[#E2E8F0] pt-3 text-sm">
               <div className="flex justify-between text-[#64748B]">
-                <span>Subtotal ({quantity} x {formatINR(unitPrice)})</span>
+                <span>Subtotal ({Number(quantity) || 0} x {formatINR(Math.max(0, Number(unitPrice) || 0))})</span>
                 <span>{formatINR(totals.subtotal)}</span>
               </div>
               <div className="flex justify-between text-[#64748B]">

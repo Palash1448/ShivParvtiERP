@@ -18,7 +18,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { useData } from '@/context/DataContext';
 import { adjustInventoryStock, saveInventoryItem } from '@/lib/firestore-service';
-import { formatINR, formatIndianDateTime } from '@/lib/format';
+import { formatINR, formatIndianDateTime, parseNumInput, type NumInput } from '@/lib/format';
 import {
   INVENTORY_CATEGORIES,
   type InventoryCategory,
@@ -55,17 +55,17 @@ export default function InventoryPage() {
     sku: '',
     category: 'Paper' as InventoryCategory,
     unit: 'Ream',
-    quantity: 0,
-    minStockLevel: 10,
-    purchasePrice: 0,
-    sellingPrice: 0,
+    quantity: '' as NumInput,
+    minStockLevel: '' as NumInput,
+    purchasePrice: '' as NumInput,
+    sellingPrice: '' as NumInput,
     supplierName: '',
     supplierPhone: '',
   });
 
   const [adjustForm, setAdjustForm] = useState({
     type: 'stock_in' as Extract<StockMovementType, 'stock_in' | 'stock_out' | 'damaged' | 'adjustment'>,
-    quantity: 1,
+    quantity: '' as NumInput,
     note: '',
   });
 
@@ -123,10 +123,10 @@ export default function InventoryPage() {
         sku: '',
         category: 'Paper',
         unit: 'Ream',
-        quantity: 0,
-        minStockLevel: 10,
-        purchasePrice: 0,
-        sellingPrice: 0,
+        quantity: '' as NumInput,
+        minStockLevel: '' as NumInput,
+        purchasePrice: '' as NumInput,
+        sellingPrice: '' as NumInput,
         supplierName: '',
         supplierPhone: '',
       });
@@ -362,7 +362,7 @@ export default function InventoryPage() {
                                   variant="outline"
                                   onClick={() => {
                                     setErr(null);
-                                    setAdjustForm({ type: 'stock_in', quantity: 1, note: '' });
+                                    setAdjustForm({ type: 'stock_in', quantity: '', note: '' });
                                     setAdjustItem(item);
                                   }}
                                 >
@@ -519,17 +519,19 @@ export default function InventoryPage() {
               type="number"
               min={0}
               disabled={Boolean(editing)}
+              placeholder="0"
               value={itemForm.quantity}
-              onChange={(e) => setItemForm({ ...itemForm, quantity: Number(e.target.value) })}
+              onChange={(e) => setItemForm({ ...itemForm, quantity: parseNumInput(e.target.value, 0) })}
               required
             />
             <Input
               label="Minimum Stock Level *"
               type="number"
               min={0}
+              placeholder="e.g. 10"
               value={itemForm.minStockLevel}
               onChange={(e) =>
-                setItemForm({ ...itemForm, minStockLevel: Number(e.target.value) })
+                setItemForm({ ...itemForm, minStockLevel: parseNumInput(e.target.value, 0) })
               }
               required
             />
@@ -540,9 +542,10 @@ export default function InventoryPage() {
               type="number"
               step="0.01"
               min={0}
+              placeholder="0.00"
               value={itemForm.purchasePrice}
               onChange={(e) =>
-                setItemForm({ ...itemForm, purchasePrice: Number(e.target.value) })
+                setItemForm({ ...itemForm, purchasePrice: parseNumInput(e.target.value, 0) })
               }
             />
             <Input
@@ -550,9 +553,10 @@ export default function InventoryPage() {
               type="number"
               step="0.01"
               min={0}
+              placeholder="0.00"
               value={itemForm.sellingPrice}
               onChange={(e) =>
-                setItemForm({ ...itemForm, sellingPrice: Number(e.target.value) })
+                setItemForm({ ...itemForm, sellingPrice: parseNumInput(e.target.value, 0) })
               }
             />
           </div>
@@ -615,9 +619,10 @@ export default function InventoryPage() {
               }
               type="number"
               min={adjustForm.type === 'adjustment' ? 0 : 1}
+              placeholder="Enter qty"
               value={adjustForm.quantity}
               onChange={(e) =>
-                setAdjustForm({ ...adjustForm, quantity: Number(e.target.value) })
+                setAdjustForm({ ...adjustForm, quantity: parseNumInput(e.target.value, 0) })
               }
               required
             />

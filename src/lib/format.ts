@@ -61,6 +61,15 @@ export function todayIST(offsetDays = 0): string {
   }).format(new Date(istMs));
 }
 
+export type NumInput = number | '';
+
+export function parseNumInput(val: string, min?: number): NumInput {
+  if (val.trim() === '') return '';
+  const num = Number(val);
+  if (Number.isNaN(num)) return '';
+  return min !== undefined ? Math.max(min, num) : num;
+}
+
 export function derivePaymentStatus(totalAmount: number, paidAmount: number): PaymentStatus {
   const total = Math.max(0, Math.round(totalAmount * 100) / 100);
   const paid = Math.max(0, Math.round(paidAmount * 100) / 100);
@@ -70,12 +79,12 @@ export function derivePaymentStatus(totalAmount: number, paidAmount: number): Pa
 }
 
 export function calculateOrderTotals(params: {
-  quantity: number;
-  unitPrice: number;
+  quantity: NumInput;
+  unitPrice: NumInput;
   subtotalOverride?: number;
-  discount: number;
-  gstRate: number;
-  advancePayment: number;
+  discount: NumInput;
+  gstRate: NumInput;
+  advancePayment: NumInput;
 }) {
   const quantity = Math.max(1, Number(params.quantity) || 1);
   const unitPrice = Math.max(0, Number(params.unitPrice) || 0);

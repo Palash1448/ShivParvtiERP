@@ -19,7 +19,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useData } from '@/context/DataContext';
 import { downloadInvoicePDF } from '@/lib/exports';
 import { recordOrderPayment } from '@/lib/firestore-service';
-import { formatINR, formatIndianDate, formatIndianDateTime } from '@/lib/format';
+import { formatINR, formatIndianDate, formatIndianDateTime, parseNumInput, type NumInput } from '@/lib/format';
 import { PAYMENT_MODES, type Invoice, type PaymentMode } from '@/types/erp';
 
 const PAGE_SIZE = 10;
@@ -41,7 +41,7 @@ export default function BillingPage() {
 
   const [collectInvoice, setCollectInvoice] = useState<Invoice | null>(null);
   const [previewInvoice, setPreviewInvoice] = useState<Invoice | null>(null);
-  const [payAmount, setPayAmount] = useState(0);
+  const [payAmount, setPayAmount] = useState<NumInput>('');
   const [payMode, setPayMode] = useState<PaymentMode>('UPI');
   const [payRef, setPayRef] = useState('');
   const [payNotes, setPayNotes] = useState('');
@@ -77,7 +77,7 @@ export default function BillingPage() {
   const openCollectModal = (inv: Invoice) => {
     setErr(null);
     setCollectInvoice(inv);
-    setPayAmount(inv.remainingBalance);
+    setPayAmount('');
     setPayMode('UPI');
     setPayRef('');
     setPayNotes('');
@@ -86,6 +86,11 @@ export default function BillingPage() {
   const handleCollectPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!profile || !collectInvoice) return;
+    const numericAmount = Number(payAmount) || 0;
+    if (numericAmount <= 0) {
+      setErr('Enter a payment amount greater than 0.');
+      return;
+    }
     const order = scopedOrders.find((o) => o.id === collectInvoice.orderId);
     if (!order) {
       setErr('Matching order record not found.');
@@ -97,7 +102,7 @@ export default function BillingPage() {
       await recordOrderPayment({
         order,
         invoice: collectInvoice,
-        amount: payAmount,
+        amount: numericAmount,
         mode: payMode,
         referenceNo: payRef.trim(),
         notes: payNotes.trim(),
@@ -163,7 +168,7 @@ export default function BillingPage() {
         <>
           <Card className="p-4">
             <div className="flex flex-wrap items-center gap-3">
-              <div className="relative flex-1 min-w-[220px]">
+              <div className="relative flex-1 min-w-55">
                 <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#64748B]" />
                 <input
                   type="text"
@@ -354,8 +359,9 @@ export default function BillingPage() {
               step="0.01"
               min={1}
               max={collectInvoice.remainingBalance}
+              placeholder={`Max ${collectInvoice.remainingBalance}`}
               value={payAmount}
-              onChange={(e) => setPayAmount(Number(e.target.value))}
+              onChange={(e) => setPayAmount(parseNumInput(e.target.value, 0))}
               required
             />
             <Select

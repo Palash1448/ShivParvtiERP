@@ -6,7 +6,6 @@ import {
   BookmarkPlus,
   CheckCircle2,
   FileDown,
-  Maximize2,
   Plus,
   Receipt,
   Search,
@@ -28,8 +27,9 @@ import {
   uid,
   updateOpenJobItems,
 } from '@/lib/firestore-service';
-import { calculateOrderTotals, formatINR, todayIST } from '@/lib/format';
+import { calculateOrderTotals, formatINR, parseNumInput, todayIST, type NumInput } from '@/lib/format';
 import {
+  getEffectiveServiceRate,
   ORDER_STATUSES,
   PAYMENT_MODES,
   type OrderLineItem,
@@ -38,11 +38,21 @@ import {
   type ProductPricingConfig,
 } from '@/types/erp';
 
+const JAMBO_PAGE_TYPES = [
+  { id: 'bw', label: 'B/W', rate: 15, material: 'B/W Jambo' },
+  { id: 'color_print', label: 'Color Print', rate: 25, material: 'Color Print Jambo' },
+  { id: 'color_xerox', label: 'Color Xerox', rate: 35, material: 'Color Xerox Jambo' },
+  { id: 'lamination', label: 'Lamination', rate: 50, material: 'Jambo Lamination' },
+  { id: 'norvay_120', label: 'Norvay 120GSM', rate: 50, material: 'Norvay 120GSM' },
+  { id: 'photo_240', label: '240GSM Photopaper', rate: 80, material: '240GSM Photopaper' },
+  { id: 'canvay', label: 'Canvay', rate: 200, material: 'Canvay' },
+] as const;
+
 const DEFAULT_JAMBO_PRESETS = [
-  { label: '24" × 36" (2×3 ft)', width: 24, height: 36, rate: 25 },
-  { label: '36" × 24" (3×2 ft)', width: 36, height: 24, rate: 25 },
-  { label: '36" × 48" (3×4 ft)', width: 36, height: 48, rate: 25 },
-  { label: '48" × 72" (4×6 ft)', width: 48, height: 72, rate: 25 },
+  { label: '24" × 36" (2×3 ft)', width: 24, height: 36 },
+  { label: '36" × 24" (3×2 ft)', width: 36, height: 24 },
+  { label: '36" × 48" (3×4 ft)', width: 36, height: 48 },
+  { label: '48" × 72" (4×6 ft)', width: 48, height: 72 },
 ];
 
 export default function JamboPage() {
@@ -62,29 +72,32 @@ export default function JamboPage() {
   const [quickNewCustomer, setQuickNewCustomer] = useState(true);
   const [newCust, setNewCust] = useState({ name: '', phone: '', companyName: '', address: '' });
 
-  const [printName, setPrintName] = useState('Jambo Print');
-  const [widthInches, setWidthInches] = useState<number>(36);
-  const [heightInches, setHeightInches] = useState<number>(24);
-  const [ratePerSqFt, setRatePerSqFt] = useState<number>(25);
+  const [selectedPageTypeId, setSelectedPageTypeId] = useState<string>('color_print');
+  const [printName, setPrintName] = useState('Jambo Color Print');
+  const [widthInches, setWidthInches] = useState<NumInput>('');
+  const [heightInches, setHeightInches] = useState<NumInput>('');
+  const [ratePerSqFt, setRatePerSqFt] = useState<NumInput>(25);
   const [manualUnitPrice, setManualUnitPrice] = useState<number | null>(null);
-  const [materialDetails, setMaterialDetails] = useState('Star Flex 440 GSM');
+  const [materialDetails, setMaterialDetails] = useState('Color Print Jambo');
   const [notes, setNotes] = useState('');
 
-  const [quantity, setQuantity] = useState<number>(1);
-  const [discount, setDiscount] = useState<number>(0);
-  const [customGstRate, setCustomGstRate] = useState<number | null>(null);
+  const [quantity, setQuantity] = useState<NumInput>('');
+  const [discount, setDiscount] = useState<NumInput>('');
+  const [customGstRate, setCustomGstRate] = useState<NumInput | null>(null);
+  const gstInputValue: NumInput =
+    customGstRate !== null ? customGstRate : (settings.defaultGstRate ?? 18);
   const effectiveGstRate = settings.gstEnabled
-    ? (customGstRate ?? settings.defaultGstRate ?? 18)
+    ? Math.max(0, Number(gstInputValue) || 0)
     : 0;
   const [instantPaid, setInstantPaid] = useState(true);
-  const [customPaidAmount, setCustomPaidAmount] = useState<number>(0);
+  const [customPaidAmount, setCustomPaidAmount] = useState<NumInput>('');
   const [orderStatus, setOrderStatus] = useState<OrderStatus>('Delivered');
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('Cash');
   const [inventoryItemId, setInventoryItemId] = useState('');
-  const [inventoryConsumeQty, setInventoryConsumeQty] = useState<number>(1);
+  const [inventoryConsumeQty, setInventoryConsumeQty] = useState<NumInput>('');
 
   const [activeJobId, setActiveJobId] = useState('');
-  const [billDiscount, setBillDiscount] = useState<number | null>(null);
+  const [billDiscount, setBillDiscount] = useState<NumInput | null>(null);
   const [savingPreset, setSavingPreset] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [billing, setBilling] = useState(false);
@@ -106,10 +119,12 @@ export default function JamboPage() {
     return (w * h) / 144;
   }, [widthInches, heightInches]);
 
+  const numericRatePerSqFt = Math.max(0, Number(ratePerSqFt) || 0);
+  const numericQty = Math.max(0, Number(quantity) || 0);
   const roundedSqFt = Math.round(sqFtPerPiece * 1000) / 1000;
-  const computedUnitPrice = Math.round(sqFtPerPiece * Math.max(0, ratePerSqFt) * 100) / 100;
+  const computedUnitPrice = Math.round(sqFtPerPiece * numericRatePerSqFt * 100) / 100;
   const unitPrice = manualUnitPrice !== null ? manualUnitPrice : computedUnitPrice;
-  const totalSqFt = Math.round(sqFtPerPiece * quantity * 1000) / 1000;
+  const totalSqFt = Math.round(sqFtPerPiece * numericQty * 1000) / 1000;
 
   const catalog = useMemo(() => settings.productPricing || [], [settings.productPricing]);
   const savedJamboPresets = useMemo(
@@ -145,7 +160,36 @@ export default function JamboPage() {
     [inventory, branchId]
   );
 
+  const openJobs = useMemo(
+    () =>
+      orders.filter(
+        (o) => o.branchId === branchId && o.billed === false && o.orderStatus !== 'Cancelled'
+      ),
+    [orders, branchId]
+  );
+
+  const activeJob = useMemo(
+    () => openJobs.find((j) => j.id === activeJobId) || null,
+    [openJobs, activeJobId]
+  );
+
+  const activeJobItems = useMemo(() => (activeJob ? getJobItems(activeJob) : []), [activeJob]);
+
   const selectedCustomer = customers.find((c) => c.id === selectedCustomerId);
+  const activeCustomer = activeJob
+    ? customers.find((c) => c.id === activeJob.customerId)
+    : selectedCustomer;
+
+  const applyJamboCustomerRate = (
+    nextCust: typeof activeCustomer,
+    pageTypeId = selectedPageTypeId
+  ) => {
+    const pt = JAMBO_PAGE_TYPES.find((p) => p.id === pageTypeId);
+    if (!pt) return;
+    const { rate } = getEffectiveServiceRate(nextCust, `Jambo ${pt.label}`, pt.rate);
+    setRatePerSqFt(rate);
+    setManualUnitPrice(null);
+  };
 
   const previewTotals = useMemo(
     () =>
@@ -176,7 +220,7 @@ export default function JamboPage() {
       productName: fullName,
       defaultUnitPrice: unitPrice,
       unitLabel: `per piece (${roundedSqFt} sq.ft)`,
-      defaultMaterial: `${materialDetails.trim() || 'Custom Jambo'} · ${sizeLabel} @ ${formatINR(ratePerSqFt)}/sq.ft`,
+      defaultMaterial: `${materialDetails.trim() || 'Custom Jambo'} · ${sizeLabel} @ ${formatINR(numericRatePerSqFt)}/sq.ft`,
     };
 
     setSavingPreset(true);
@@ -208,23 +252,9 @@ export default function JamboPage() {
     }
   };
 
-  const openJobs = useMemo(
-    () =>
-      orders.filter(
-        (o) => o.branchId === branchId && o.billed === false && o.orderStatus !== 'Cancelled'
-      ),
-    [orders, branchId]
-  );
-
-  const activeJob = useMemo(
-    () => openJobs.find((j) => j.id === activeJobId) || null,
-    [openJobs, activeJobId]
-  );
-
-  const activeJobItems = useMemo(() => (activeJob ? getJobItems(activeJob) : []), [activeJob]);
-
-  const effectiveBillDiscount =
-    billDiscount !== null ? billDiscount : activeJob ? activeJob.discount : discount;
+  const billDiscountInput: NumInput =
+    billDiscount !== null ? billDiscount : activeJob ? (activeJob.discount > 0 ? activeJob.discount : '') : discount;
+  const effectiveBillDiscount = Math.max(0, Number(billDiscountInput) || 0);
 
   const activeJobSubtotal = useMemo(
     () => Math.round(activeJobItems.reduce((s, item) => s + item.lineTotal, 0) * 100) / 100,
@@ -288,6 +318,13 @@ export default function JamboPage() {
       setError('Enter width and height in inches greater than 0.');
       return;
     }
+    const qty = Number(quantity) || 0;
+    if (qty < 1) {
+      setError('Enter quantity (minimum 1).');
+      return;
+    }
+    const disc = Math.max(0, Number(discount) || 0);
+    const stockQty = inventoryItemId ? Math.max(1, Number(inventoryConsumeQty) || 1) : undefined;
 
     setError(null);
     setJobNotice(null);
@@ -296,16 +333,16 @@ export default function JamboPage() {
     try {
       const baseTitle = printName.trim() || 'Jambo Print';
       const productLabel = `${baseTitle} (${widthInches}" × ${heightInches}")`;
-      const sizeSpec = `${widthInches}" × ${heightInches}" = ${roundedSqFt} sq.ft/pc (Total ${totalSqFt} sq.ft @ ₹${ratePerSqFt}/sq.ft)${
+      const sizeSpec = `${widthInches}" × ${heightInches}" = ${roundedSqFt} sq.ft/pc (Total ${totalSqFt} sq.ft @ ₹${numericRatePerSqFt}/sq.ft)${
         notes.trim() ? ` · ${notes.trim()}` : ''
       }`;
-      const lineTotal = Math.round(Math.max(1, quantity) * Math.max(0, unitPrice) * 100) / 100;
+      const lineTotal = Math.round(qty * Math.max(0, unitPrice) * 100) / 100;
 
       const newItem: OrderLineItem = {
         id: uid('item'),
         serviceGroup: 'Printing Services',
         productName: productLabel,
-        quantity: Math.max(1, quantity),
+        quantity: qty,
         unitPrice: Math.max(0, unitPrice),
         lineTotal,
         specifications: sizeSpec,
@@ -336,27 +373,27 @@ export default function JamboPage() {
           customerCompany: cust.custCompany,
           customerAddress: cust.custAddress,
           item: newItem,
-          discount,
+          discount: disc,
           gstRate: effectiveGstRate,
           assignedEmployeeId: emp?.id || profile.uid,
           assignedEmployeeName: emp?.name || profile.name,
           inventoryItemId: inventoryItemId || undefined,
-          inventoryConsumeQty: inventoryItemId ? inventoryConsumeQty : undefined,
+          inventoryConsumeQty: stockQty,
           internalNotes: 'Created via Jambo Print Calculator (open job)',
           orderPrefix: settings.orderPrefix || 'ORD',
           actor: profile,
         });
 
         setActiveJobId(created.orderId);
-        setBillDiscount(discount);
+        setBillDiscount(disc > 0 ? disc : '');
         setCompletedResult(null);
         setJobNotice(
           `Job ${created.orderNumber} created! Add more items if needed, then click Create Bill.`
         );
       }
 
-      setQuantity(1);
-      setDiscount(0);
+      setQuantity('');
+      setDiscount('');
       setNotes('');
       setNewCust({ name: '', phone: '', companyName: '', address: '' });
     } catch (err) {
@@ -372,6 +409,14 @@ export default function JamboPage() {
       setError('Enter width and height in inches greater than 0.');
       return;
     }
+    const qty = Number(quantity) || 0;
+    if (qty < 1) {
+      setError('Enter quantity (minimum 1).');
+      return;
+    }
+    const disc = Math.max(0, Number(discount) || 0);
+    const paidNow = Math.max(0, Number(customPaidAmount) || 0);
+    const stockQty = inventoryItemId ? Math.max(1, Number(inventoryConsumeQty) || 1) : undefined;
 
     setError(null);
     setJobNotice(null);
@@ -385,7 +430,7 @@ export default function JamboPage() {
       const today = todayIST(0);
       const baseTitle = printName.trim() || 'Jambo Print';
       const productLabel = `${baseTitle} (${widthInches}" × ${heightInches}")`;
-      const sizeSpec = `${widthInches}" × ${heightInches}" = ${roundedSqFt} sq.ft/pc (Total ${totalSqFt} sq.ft @ ₹${ratePerSqFt}/sq.ft)${
+      const sizeSpec = `${widthInches}" × ${heightInches}" = ${roundedSqFt} sq.ft/pc (Total ${totalSqFt} sq.ft @ ₹${numericRatePerSqFt}/sq.ft)${
         notes.trim() ? ` · ${notes.trim()}` : ''
       }`;
 
@@ -399,15 +444,15 @@ export default function JamboPage() {
         customerAddress: cust.custAddress,
         serviceGroup: 'Printing Services',
         productName: productLabel,
-        quantity: Math.max(1, quantity),
+        quantity: qty,
         specifications: sizeSpec,
         materialDetails,
         printingDetails: `Jambo Custom Size (${roundedSqFt} sq.ft)`,
         designRequirements: '',
         unitPrice: Math.max(0, unitPrice),
-        discount,
+        discount: disc,
         gstRate: effectiveGstRate,
-        advancePayment: instantPaid ? previewTotals.totalAmount : customPaidAmount,
+        advancePayment: instantPaid ? previewTotals.totalAmount : paidNow,
         paymentMode,
         orderDate: today,
         expectedDeliveryDate: today,
@@ -415,7 +460,7 @@ export default function JamboPage() {
         assignedEmployeeName: emp?.name || profile.name,
         orderStatus: instantPaid ? 'Delivered' : orderStatus,
         inventoryItemId: inventoryItemId || undefined,
-        inventoryConsumeQty: inventoryItemId ? inventoryConsumeQty : undefined,
+        inventoryConsumeQty: stockQty,
         internalNotes: 'Direct Bill via Jambo Print Calculator',
         orderPrefix: settings.orderPrefix || 'ORD',
         invoicePrefix: settings.invoicePrefix || 'INV',
@@ -427,13 +472,13 @@ export default function JamboPage() {
         invoiceId: res.invoiceId,
         invoiceNumber: res.invoiceNumber,
         customerName: cust.custName,
-        label: `${productLabel} × ${quantity} (${totalSqFt} sq.ft)`,
+        label: `${productLabel} × ${qty} (${totalSqFt} sq.ft)`,
         totalAmount: previewTotals.totalAmount,
       });
-      setQuantity(1);
-      setDiscount(0);
+      setQuantity('');
+      setDiscount('');
       setNotes('');
-      setCustomPaidAmount(0);
+      setCustomPaidAmount('');
       setNewCust({ name: '', phone: '', companyName: '', address: '' });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create direct bill');
@@ -471,7 +516,7 @@ export default function JamboPage() {
         job: activeJob,
         discount: effectiveBillDiscount,
         gstRate: effectiveGstRate,
-        paidAmount: instantPaid ? billTotals.totalAmount : customPaidAmount,
+        paidAmount: instantPaid ? billTotals.totalAmount : Math.max(0, Number(customPaidAmount) || 0),
         paymentMode,
         orderStatus: instantPaid ? 'Delivered' : orderStatus,
         invoicePrefix: settings.invoicePrefix || 'INV',
@@ -488,7 +533,7 @@ export default function JamboPage() {
       });
       setActiveJobId('');
       setBillDiscount(null);
-      setCustomPaidAmount(0);
+      setCustomPaidAmount('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create bill');
     } finally {
@@ -582,8 +627,10 @@ export default function JamboPage() {
                   type="button"
                   onClick={() => {
                     setActiveJobId(job.id);
-                    setBillDiscount(job.discount);
+                    setBillDiscount(job.discount > 0 ? job.discount : '');
                     setJobNotice(null);
+                    const jobCust = customers.find((c) => c.id === job.customerId);
+                    applyJamboCustomerRate(jobCust);
                   }}
                   className={`rounded-lg border px-3 py-1.5 text-left text-xs transition-colors cursor-pointer ${
                     isSelected
@@ -602,7 +649,7 @@ export default function JamboPage() {
         </Card>
       )}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3 lg:items-start">
         <form onSubmit={handleAddToJob} className="space-y-6 lg:col-span-2">
           {error && (
             <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-[#DC2626]">
@@ -643,6 +690,44 @@ export default function JamboPage() {
               }
             />
             <div className="p-5 space-y-4">
+              {/* Page / Media Type with Rate per Sq.Ft */}
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-[#1E293B]">Page / Print Type (Price per Sq.Ft)</p>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+                  {JAMBO_PAGE_TYPES.map((pt) => {
+                    const active = selectedPageTypeId === pt.id;
+                    const { rate, isSpecial } = getEffectiveServiceRate(
+                      activeCustomer,
+                      `Jambo ${pt.label}`,
+                      pt.rate
+                    );
+                    return (
+                      <button
+                        key={pt.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedPageTypeId(pt.id);
+                          setPrintName(`Jambo ${pt.label}`);
+                          setRatePerSqFt(rate);
+                          setMaterialDetails(pt.material);
+                          setManualUnitPrice(null);
+                        }}
+                        className={`rounded-xl border p-2.5 text-left transition-all cursor-pointer ${
+                          active
+                            ? 'border-[#2563EB] bg-blue-50/70 ring-1 ring-[#2563EB]'
+                            : 'border-[#E2E8F0] bg-white hover:border-[#94A3B8] hover:bg-[#F8FAFC]'
+                        }`}
+                      >
+                        <p className="text-xs font-semibold text-[#1E293B] truncate">{pt.label}</p>
+                        <p className="mt-0.5 text-[11px] font-bold text-[#2563EB]">
+                          {formatINR(rate)} / sq.ft{isSpecial ? ' ★' : ''}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Quick standard inch presets */}
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-medium text-[#64748B]">Quick Sizes:</span>
@@ -653,7 +738,6 @@ export default function JamboPage() {
                     onClick={() => {
                       setWidthInches(p.width);
                       setHeightInches(p.height);
-                      setRatePerSqFt(p.rate);
                       setManualUnitPrice(null);
                     }}
                     className="rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1 text-xs font-medium text-[#1E293B] cursor-pointer hover:border-[#2563EB] hover:text-[#2563EB]"
@@ -675,9 +759,10 @@ export default function JamboPage() {
                   type="number"
                   step="0.01"
                   min={0.1}
+                  placeholder="Width in inches"
                   value={widthInches}
                   onChange={(e) => {
-                    setWidthInches(Math.max(0, Number(e.target.value)));
+                    setWidthInches(parseNumInput(e.target.value, 0));
                     setManualUnitPrice(null);
                   }}
                   required
@@ -687,9 +772,10 @@ export default function JamboPage() {
                   type="number"
                   step="0.01"
                   min={0.1}
+                  placeholder="Height in inches"
                   value={heightInches}
                   onChange={(e) => {
-                    setHeightInches(Math.max(0, Number(e.target.value)));
+                    setHeightInches(parseNumInput(e.target.value, 0));
                     setManualUnitPrice(null);
                   }}
                   required
@@ -699,46 +785,14 @@ export default function JamboPage() {
                   type="number"
                   step="0.01"
                   min={0}
+                  placeholder="0.00"
                   value={ratePerSqFt}
                   onChange={(e) => {
-                    setRatePerSqFt(Math.max(0, Number(e.target.value)));
+                    setRatePerSqFt(parseNumInput(e.target.value, 0));
                     setManualUnitPrice(null);
                   }}
                   required
                 />
-              </div>
-
-              {/* Live Conversion Banner */}
-              <div className="grid grid-cols-1 gap-3 rounded-xl border border-blue-200 bg-blue-50/70 p-4 sm:grid-cols-3">
-                <div>
-                  <p className="text-[11px] font-medium uppercase text-[#64748B]">
-                    Converted Area / Piece
-                  </p>
-                  <p className="text-lg font-bold text-[#2563EB] flex items-center gap-1.5 mt-0.5">
-                    <Maximize2 className="size-4" />
-                    {roundedSqFt} sq.ft
-                  </p>
-                  <p className="text-[11px] text-[#64748B]">
-                    ({widthInches}&quot; × {heightInches}&quot; ÷ 144)
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[11px] font-medium uppercase text-[#64748B]">
-                    Total Area ({quantity} {quantity === 1 ? 'pc' : 'pcs'})
-                  </p>
-                  <p className="text-lg font-bold text-[#1E293B] mt-0.5">{totalSqFt} sq.ft</p>
-                  <p className="text-[11px] text-[#64748B]">Rate: {formatINR(ratePerSqFt)} / sq.ft</p>
-                </div>
-                <div>
-                  <Input
-                    label="Price per Piece (₹)"
-                    type="number"
-                    step="0.01"
-                    min={0}
-                    value={unitPrice}
-                    onChange={(e) => setManualUnitPrice(Math.max(0, Number(e.target.value)))}
-                  />
-                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
@@ -746,8 +800,9 @@ export default function JamboPage() {
                   label="Quantity (Pieces) *"
                   type="number"
                   min={1}
+                  placeholder="Enter qty"
                   value={quantity}
-                  onChange={(e) => setQuantity(Math.max(1, Number(e.target.value)))}
+                  onChange={(e) => setQuantity(parseNumInput(e.target.value, 0))}
                   required
                 />
                 <Input
@@ -755,8 +810,9 @@ export default function JamboPage() {
                   type="number"
                   step="0.01"
                   min={0}
+                  placeholder="0.00"
                   value={discount}
-                  onChange={(e) => setDiscount(Math.max(0, Number(e.target.value)))}
+                  onChange={(e) => setDiscount(parseNumInput(e.target.value, 0))}
                 />
                 {settings.gstEnabled && (
                   <Input
@@ -765,8 +821,9 @@ export default function JamboPage() {
                     step="0.5"
                     min={0}
                     max={28}
-                    value={effectiveGstRate}
-                    onChange={(e) => setCustomGstRate(Math.max(0, Number(e.target.value)))}
+                    placeholder="0"
+                    value={gstInputValue}
+                    onChange={(e) => setCustomGstRate(parseNumInput(e.target.value, 0))}
                   />
                 )}
                 <Input
@@ -803,8 +860,9 @@ export default function JamboPage() {
                       label="Stock Qty to Deduct"
                       type="number"
                       min={1}
+                      placeholder="1"
                       value={inventoryConsumeQty}
-                      onChange={(e) => setInventoryConsumeQty(Math.max(1, Number(e.target.value)))}
+                      onChange={(e) => setInventoryConsumeQty(parseNumInput(e.target.value, 0))}
                     />
                   )}
                 </div>
@@ -898,15 +956,24 @@ export default function JamboPage() {
                   <Select
                     label="Customer *"
                     value={selectedCustomerId}
-                    onChange={(e) => setSelectedCustomerId(e.target.value)}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSelectedCustomerId(nextId);
+                      const nextCust = customers.find((c) => c.id === nextId);
+                      applyJamboCustomerRate(nextCust);
+                    }}
                     required={!quickNewCustomer}
                   >
                     <option value="">-- Select customer ({branchCustomers.length}) --</option>
-                    {branchCustomers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} — {c.phone} {c.companyName ? `(${c.companyName})` : ''}
-                      </option>
-                    ))}
+                    {branchCustomers.map((c) => {
+                      const specialCount = Object.keys(c.specialRates || {}).length;
+                      return (
+                        <option key={c.id} value={c.id}>
+                          {c.name} — {c.phone} {c.companyName ? `(${c.companyName})` : ''}
+                          {specialCount > 0 ? ` ★ Special (${specialCount})` : ''}
+                        </option>
+                      );
+                    })}
                   </Select>
                 </div>
               ) : (
@@ -1013,8 +1080,8 @@ export default function JamboPage() {
         </form>
 
         {/* Right Column: Job & Bill Summary */}
-        <div className="space-y-6">
-          <Card className="sticky top-20">
+        <div className="space-y-6 lg:sticky lg:top-20 lg:self-start">
+          <Card className="lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
             <CardHeader
               title={activeJob ? `Job ${activeJob.orderNumber}` : 'Jambo Job Summary'}
               subtitle={
@@ -1078,8 +1145,9 @@ export default function JamboPage() {
                     type="number"
                     min={0}
                     step="0.01"
-                    value={effectiveBillDiscount}
-                    onChange={(e) => setBillDiscount(Math.max(0, Number(e.target.value)))}
+                    placeholder="0.00"
+                    value={billDiscountInput}
+                    onChange={(e) => setBillDiscount(parseNumInput(e.target.value, 0))}
                   />
 
                   <div className="space-y-2 text-xs border-b border-[#E2E8F0] pb-3">
@@ -1120,8 +1188,9 @@ export default function JamboPage() {
                         type="number"
                         min={0}
                         step="0.01"
+                        placeholder="0.00"
                         value={customPaidAmount}
-                        onChange={(e) => setCustomPaidAmount(Math.max(0, Number(e.target.value)))}
+                        onChange={(e) => setCustomPaidAmount(parseNumInput(e.target.value, 0))}
                       />
                       <Select
                         label="Job Status"
@@ -1171,7 +1240,9 @@ export default function JamboPage() {
                   <div className="rounded-lg bg-[#F8FAFC] p-3 border border-[#E2E8F0] space-y-1 text-xs">
                     <p className="text-[#64748B]">Size & Area</p>
                     <p className="font-semibold text-[#1E293B]">
-                      {widthInches}&quot; × {heightInches}&quot; = {roundedSqFt} sq.ft / pc
+                      {widthInches !== '' && heightInches !== ''
+                        ? `${widthInches}" × ${heightInches}" = ${roundedSqFt} sq.ft / pc`
+                        : 'Enter width & height in inches'}
                     </p>
                     <p className="text-[#64748B] pt-1">Customer</p>
                     <p className="font-semibold text-[#1E293B]">
@@ -1181,7 +1252,7 @@ export default function JamboPage() {
                     </p>
                     <p className="text-[#64748B] pt-1">Total Area</p>
                     <p className="font-semibold text-[#2563EB]">
-                      {totalSqFt} sq.ft ({quantity} × {formatINR(unitPrice)})
+                      {totalSqFt} sq.ft ({numericQty} × {formatINR(unitPrice)})
                     </p>
                   </div>
 
@@ -1223,8 +1294,9 @@ export default function JamboPage() {
                         type="number"
                         min={0}
                         step="0.01"
+                        placeholder="0.00"
                         value={customPaidAmount}
-                        onChange={(e) => setCustomPaidAmount(Math.max(0, Number(e.target.value)))}
+                        onChange={(e) => setCustomPaidAmount(parseNumInput(e.target.value, 0))}
                       />
                       <Select
                         label="Job Status"

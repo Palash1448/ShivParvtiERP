@@ -34,6 +34,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState<boolean>(isFirebaseConfigured);
   const [authError, setAuthError] = useState<string | null>(null);
   const pendingNameRef = useRef<string>('');
+  const pendingAuthNoticeRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!isFirebaseConfigured || !auth || !db) {
@@ -49,10 +50,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       setFirebaseUser(user);
-      setAuthError(null);
+      if (pendingAuthNoticeRef.current) {
+        setAuthError(pendingAuthNoticeRef.current);
+        pendingAuthNoticeRef.current = null;
+      } else {
+        setAuthError(null);
+      }
 
       if (!user) {
         setProfile(null);
+        setLoading(false);
+        return;
+      }
+
+      try {
+        // Verify the cached refresh token is still valid (e.g. after password update or user removal)
+        await user.getIdToken();
+      } catch (tokenErr) {
+        const msg = tokenErr instanceof Error ? tokenErr.message : '';
+        const notice = msg.includes('user-disabled')
+          ? 'Your account has been deactivated. Contact the administrator.'
+          : 'Your session expired or password was updated. Please sign in again.';
+        pendingAuthNoticeRef.current = notice;
+        await firebaseSignOut(auth!).catch(() => {});
+        setFirebaseUser(null);
+        setProfile(null);
+        setAuthError(notice);
         setLoading(false);
         return;
       }

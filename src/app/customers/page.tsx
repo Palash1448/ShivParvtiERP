@@ -2,8 +2,9 @@
 
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Edit3, Eye, Plus, Printer, Search } from 'lucide-react';
+import { Edit3, Eye, Plus, Printer, Search, Tag } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { SpecialRatesEditor } from '@/components/SpecialRatesEditor';
 import {
   Badge,
   Button,
@@ -30,6 +31,7 @@ export default function CustomersPage() {
     scopedCustomers,
     scopedOrders,
     scopedPayments,
+    settings,
     activeBranchFilter,
   } = useData();
 
@@ -38,6 +40,7 @@ export default function CustomersPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
   const [inspectCust, setInspectCust] = useState<Customer | null>(null);
+  const [ratesCustId, setRatesCustId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const [form, setForm] = useState({
@@ -105,6 +108,10 @@ export default function CustomersPage() {
           companyName: form.companyName.trim(),
           gstin: form.gstin.trim(),
           address: form.address.trim(),
+          ...(editing?.isSpecialCustomer !== undefined
+            ? { isSpecialCustomer: editing.isSpecialCustomer }
+            : {}),
+          ...(editing?.specialRates ? { specialRates: editing.specialRates } : {}),
           totalOrders: editing?.totalOrders || 0,
           totalPurchaseAmount: editing?.totalPurchaseAmount || 0,
           outstandingBalance: editing?.outstandingBalance || 0,
@@ -187,7 +194,14 @@ export default function CustomersPage() {
                   {paginated.map((c) => (
                     <tr key={c.id} className="hover:bg-[#F8FAFC]">
                       <td className="px-4 py-3 font-medium text-[#1E293B]">
-                        {c.name}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>{c.name}</span>
+                          {c.specialRates && Object.keys(c.specialRates).length > 0 && (
+                            <Badge tone="blue">
+                              Special ({Object.keys(c.specialRates).length})
+                            </Badge>
+                          )}
+                        </div>
                         <p className="text-xs font-normal text-[#64748B] truncate max-w-50">
                           {c.address || '—'}
                         </p>
@@ -215,6 +229,16 @@ export default function CustomersPage() {
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex gap-1">
+                          {isSuperAdmin && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setRatesCustId(c.id)}
+                              title="Special Rates"
+                            >
+                              <Tag className="size-4 text-[#2563EB]" />
+                            </Button>
+                          )}
                           <Button
                             size="sm"
                             variant="ghost"
@@ -410,6 +434,24 @@ export default function CustomersPage() {
           </div>
         )}
       </Modal>
+
+      {/* Super Admin Special Customer Rates Modal */}
+      {isSuperAdmin && (
+        <Modal
+          open={Boolean(ratesCustId)}
+          onClose={() => setRatesCustId(null)}
+          title={`Special Rates — ${scopedCustomers.find((c) => c.id === ratesCustId)?.name || ''}`}
+          subtitle="Custom rates override standard prices automatically across all branches"
+          maxWidth="max-w-xl"
+        >
+          {(() => {
+            const target = scopedCustomers.find((c) => c.id === ratesCustId);
+            return target ? (
+              <SpecialRatesEditor customer={target} services={settings.productPricing || []} />
+            ) : null;
+          })()}
+        </Modal>
+      )}
     </AppShell>
   );
 }

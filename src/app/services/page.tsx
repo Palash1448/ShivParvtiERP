@@ -7,7 +7,7 @@ import { AppShell } from '@/components/AppShell';
 import { Badge, Button, Card, CardHeader, EmptyState, Input, Select } from '@/components/ui';
 import { useData } from '@/context/DataContext';
 import { saveServiceCatalog, uid } from '@/lib/firestore-service';
-import { formatINR } from '@/lib/format';
+import { formatINR, parseNumInput, type NumInput } from '@/lib/format';
 import { RATE_CARD_CATEGORIES } from '@/lib/seed-data';
 import {
   SERVICE_CATEGORIES,
@@ -23,7 +23,7 @@ export default function AddServicesPage() {
   const [categoryName, setCategoryName] = useState('Xerox B/W');
   const [serviceGroup, setServiceGroup] = useState<ServiceGroup>('Xerox & Other Services');
   const [productName, setProductName] = useState('');
-  const [defaultUnitPrice, setDefaultUnitPrice] = useState<number>(2);
+  const [defaultUnitPrice, setDefaultUnitPrice] = useState<NumInput>('');
   const [unitLabel, setUnitLabel] = useState('per page');
   const [defaultMaterial, setDefaultMaterial] = useState('');
 
@@ -85,6 +85,7 @@ export default function AddServicesPage() {
     await persistCatalog([...catalog, newService], `Added service "${cleanName}"`);
     setServiceCode('');
     setProductName('');
+    setDefaultUnitPrice('');
     setDefaultMaterial('');
   };
 
@@ -217,8 +218,9 @@ export default function AddServicesPage() {
               type="number"
               step="0.01"
               min={0}
+              placeholder="0.00"
               value={defaultUnitPrice}
-              onChange={(e) => setDefaultUnitPrice(Math.max(0, Number(e.target.value)))}
+              onChange={(e) => setDefaultUnitPrice(parseNumInput(e.target.value, 0))}
               required
             />
 
@@ -321,11 +323,14 @@ function ServiceRow({
   onUpdate: (id: string, patch: Partial<ProductPricingConfig>, label?: string) => Promise<void>;
   onDelete: (service: ProductPricingConfig) => Promise<void>;
 }) {
-  const [price, setPrice] = useState(service.defaultUnitPrice);
+  const [price, setPrice] = useState<NumInput>(
+    service.defaultUnitPrice > 0 ? service.defaultUnitPrice : ''
+  );
   const [unit, setUnit] = useState(service.unitLabel);
   const [material, setMaterial] = useState(service.defaultMaterial);
+  const numericPrice = Math.max(0, Number(price) || 0);
   const dirty =
-    price !== service.defaultUnitPrice ||
+    numericPrice !== service.defaultUnitPrice ||
     unit !== service.unitLabel ||
     material !== service.defaultMaterial;
 
@@ -350,8 +355,9 @@ function ServiceRow({
           type="number"
           step="0.01"
           min={0}
+          placeholder="Custom"
           value={price}
-          onChange={(e) => setPrice(Math.max(0, Number(e.target.value)))}
+          onChange={(e) => setPrice(parseNumInput(e.target.value, 0))}
           className="w-24 rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-xs text-[#1E293B] focus:border-[#2563EB] focus:outline-none"
         />
       </td>
@@ -383,7 +389,7 @@ function ServiceRow({
               onClick={() =>
                 onUpdate(
                   service.id,
-                  { defaultUnitPrice: price, unitLabel: unit, defaultMaterial: material },
+                  { defaultUnitPrice: numericPrice, unitLabel: unit, defaultMaterial: material },
                   `Updated "${service.productName}"`
                 )
               }

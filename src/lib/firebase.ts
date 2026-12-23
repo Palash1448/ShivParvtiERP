@@ -1,5 +1,5 @@
 import { initializeApp, deleteApp, type FirebaseApp } from 'firebase/app';
-import { getAuth, type Auth } from 'firebase/auth';
+import { getAuth, initializeAuth, inMemoryPersistence, type Auth } from 'firebase/auth';
 import { getFirestore, initializeFirestore, type Firestore } from 'firebase/firestore';
 import { getStorage, type FirebaseStorage } from 'firebase/storage';
 import { app as sharedApp, analytics, firebaseConfig } from '../../firebase';
@@ -42,7 +42,10 @@ export {
 export async function withSecondaryAuth<T>(fn: (secondaryAuth: Auth) => Promise<T>): Promise<T> {
   const appName = `employee-provision-${Date.now()}`;
   const secondaryApp = initializeApp(firebaseConfig, appName);
-  const secondaryAuth = getAuth(secondaryApp);
+  const secondaryAuth =
+    typeof window !== 'undefined'
+      ? initializeAuth(secondaryApp, { persistence: inMemoryPersistence })
+      : getAuth(secondaryApp);
   try {
     return await fn(secondaryAuth);
   } finally {

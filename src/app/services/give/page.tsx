@@ -1,9 +1,9 @@
 'use client';
 
-import React, { Suspense, useMemo, useState } from 'react';
+import React, { Suspense, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { CheckCircle2, FileDown, ListPlus, Plus, Receipt, Search, Trash2, UserPlus } from 'lucide-react';
+import { CheckCircle2, FileDown, ListPlus, Plus, Receipt, Search, Trash2, UserPlus, X } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { Badge, Button, Card, CardHeader, Input, Select } from '@/components/ui';
 import { useAuth } from '@/context/AuthContext';
@@ -18,9 +18,10 @@ import {
   uid,
   updateOpenJobItems,
 } from '@/lib/firestore-service';
-import { calculateOrderTotals, formatINR, todayIST } from '@/lib/format';
+import { calculateOrderTotals, formatINR, parseNumInput, todayIST, type NumInput } from '@/lib/format';
 import { RATE_CARD_CATEGORIES } from '@/lib/seed-data';
 import {
+  getEffectiveServiceRate,
   ORDER_STATUSES,
   PAYMENT_MODES,
   SERVICE_CATEGORIES,
@@ -44,14 +45,8 @@ function GiveServiceContent() {
   const servicesCatalog = useMemo(() => settings.productPricing || [], [settings.productPricing]);
 
   const initialService = useMemo(() => {
-    if (initialServiceId) {
-      const found = servicesCatalog.find((s) => s.id === initialServiceId);
-      if (found) return found;
-    }
-    return (
-      servicesCatalog.find((s) => s.productName.toLowerCase().includes('xerox')) ||
-      servicesCatalog[0]
-    );
+    if (!initialServiceId) return undefined;
+    return servicesCatalog.find((s) => s.id === initialServiceId);
   }, [initialServiceId, servicesCatalog]);
 
   const initialBranchId = isSuperAdmin
@@ -66,39 +61,43 @@ function GiveServiceContent() {
   const [quickNewCustomer, setQuickNewCustomer] = useState(false);
   const [newCust, setNewCust] = useState({ name: '', phone: '', companyName: '', address: '' });
 
+  const quantityRateRef = useRef<HTMLDivElement | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [serviceSearch, setServiceSearch] = useState('');
+  const [serviceDropdownOpen, setServiceDropdownOpen] = useState(false);
   const [selectedServiceId, setSelectedServiceId] = useState<string>(initialService?.id || '');
   const [customMode, setCustomMode] = useState(false);
   const [serviceGroup, setServiceGroup] = useState<ServiceGroup>(
     initialService?.serviceGroup || 'Xerox & Other Services'
   );
-  const [serviceName, setServiceName] = useState<string>(
-    initialService?.productName || 'Black & White Xerox'
+  const [serviceName, setServiceName] = useState<string>(initialService?.productName || '');
+  const [unitLabel, setUnitLabel] = useState<string>(initialService?.unitLabel || 'per unit');
+  const [unitPrice, setUnitPrice] = useState<NumInput>(
+    initialService && initialService.defaultUnitPrice > 0 ? initialService.defaultUnitPrice : ''
   );
-  const [unitLabel, setUnitLabel] = useState<string>(initialService?.unitLabel || 'per page');
-  const [unitPrice, setUnitPrice] = useState<number>(initialService?.defaultUnitPrice ?? 1.5);
   const [materialDetails, setMaterialDetails] = useState<string>(
-    initialService?.defaultMaterial || '75 GSM A4 Bond Paper'
+    initialService?.defaultMaterial || ''
   );
 
-  const [quantity, setQuantity] = useState<number>(1);
+  const [quantity, setQuantity] = useState<NumInput>('');
   const [printSide, setPrintSide] = useState<'single' | 'both'>('single');
-  const [discount, setDiscount] = useState<number>(0);
-  const [customGstRate, setCustomGstRate] = useState<number | null>(null);
+  const [discount, setDiscount] = useState<NumInput>('');
+  const [customGstRate, setCustomGstRate] = useState<NumInput | null>(null);
+  const gstInputValue: NumInput =
+    customGstRate !== null ? customGstRate : (settings.defaultGstRate ?? 18);
   const effectiveGstRate = settings.gstEnabled
-    ? (customGstRate ?? settings.defaultGstRate ?? 18)
+    ? Math.max(0, Number(gstInputValue) || 0)
     : 0;
   const [specifications, setSpecifications] = useState('');
   const [instantPaid, setInstantPaid] = useState(true);
-  const [customPaidAmount, setCustomPaidAmount] = useState<number>(0);
+  const [customPaidAmount, setCustomPaidAmount] = useState<NumInput>('');
   const [orderStatus, setOrderStatus] = useState<OrderStatus>('Delivered');
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('Cash');
   const [inventoryItemId, setInventoryItemId] = useState('');
-  const [inventoryConsumeQty, setInventoryConsumeQty] = useState<number>(1);
+  const [inventoryConsumeQty, setInventoryConsumeQty] = useState<NumInput>('');
 
   const [activeJobId, setActiveJobId] = useState(initialJobId);
-  const [billDiscount, setBillDiscount] = useState<number | null>(null);
+  const [billDiscount, setBillDiscount] = useState<NumInput | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [billing, setBilling] = useState(false);
   const [jobNotice, setJobNotice] = useState<string | null>(null);
@@ -189,8 +188,9 @@ function GiveServiceContent() {
 
   const activeJobItems = useMemo(() => (activeJob ? getJobItems(activeJob) : []), [activeJob]);
 
-  const effectiveBillDiscount =
-    billDiscount !== null ? billDiscount : activeJob ? activeJob.discount : discount;
+  const billDiscountInput: NumInput =
+    billDiscount !== null ? billDiscount : activeJob ? (activeJob.discount > 0 ? activeJob.discount : '') : discount;
+  const effectiveBillDiscount = Math.max(0, Number(billDiscountInput) || 0);
 
   const activeJobSubtotal = useMemo(
     () => Math.round(activeJobItems.reduce((s, item) => s + item.lineTotal, 0) * 100) / 100,
@@ -223,15 +223,46 @@ function GiveServiceContent() {
   );
 
   const selectedCustomer = customers.find((c) => c.id === selectedCustomerId);
+  const activeCustomer = activeJob
+    ? customers.find((c) => c.id === activeJob.customerId)
+    : selectedCustomer;
 
-  const selectService = (svc: ProductPricingConfig) => {
+  const selectService = (
+    svc: ProductPricingConfig,
+    custOverride = activeCustomer,
+    scrollIntoView = false
+  ) => {
     setCustomMode(false);
     setSelectedServiceId(svc.id);
     setServiceGroup(svc.serviceGroup);
     setServiceName(svc.productName);
-    setUnitPrice(svc.defaultUnitPrice);
+    const { rate } = getEffectiveServiceRate(custOverride, svc.productName, svc.defaultUnitPrice);
+    setUnitPrice(rate > 0 ? rate : '');
     setUnitLabel(svc.unitLabel || 'per unit');
     setMaterialDetails(svc.defaultMaterial || '');
+    if (scrollIntoView) {
+      requestAnimationFrame(() => {
+        quantityRateRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+    }
+  };
+
+  const clearSelectedService = () => {
+    setSelectedServiceId('');
+    setServiceName('');
+    setUnitPrice('');
+    setUnitLabel('per unit');
+    setMaterialDetails('');
+  };
+
+  const applyCustomerSpecialRate = (nextCust: typeof activeCustomer) => {
+    if (!serviceName) return;
+    const catalogItem = servicesCatalog.find(
+      (s) => s.id === selectedServiceId || s.productName === serviceName
+    );
+    const baseRate = catalogItem ? catalogItem.defaultUnitPrice : Math.max(0, Number(unitPrice) || 0);
+    const { rate } = getEffectiveServiceRate(nextCust, serviceName, baseRate);
+    setUnitPrice(rate > 0 ? rate : '');
   };
 
   const resolveCustomer = async (branchIdVal: string) => {
@@ -278,19 +309,31 @@ function GiveServiceContent() {
       setError('Select a service or enter a custom service name.');
       return;
     }
+    const qty = Number(quantity) || 0;
+    if (qty < 1) {
+      setError('Enter quantity (minimum 1).');
+      return;
+    }
+    if (unitPrice === '') {
+      setError('Enter rate / price.');
+      return;
+    }
+    const price = Math.max(0, Number(unitPrice) || 0);
+    const disc = Math.max(0, Number(discount) || 0);
+    const stockQty = inventoryItemId ? Math.max(1, Number(inventoryConsumeQty) || 1) : undefined;
 
     setError(null);
     setJobNotice(null);
     setSubmitting(true);
 
     try {
-      const lineTotal = Math.round(Math.max(1, quantity) * Math.max(0, unitPrice) * 100) / 100;
+      const lineTotal = Math.round(qty * price * 100) / 100;
       const newItem: OrderLineItem = {
         id: uid('item'),
         serviceGroup,
         productName: serviceName.trim(),
-        quantity: Math.max(1, quantity),
-        unitPrice: Math.max(0, unitPrice),
+        quantity: qty,
+        unitPrice: price,
         lineTotal,
         specifications,
         materialDetails,
@@ -323,28 +366,28 @@ function GiveServiceContent() {
           customerCompany: cust.custCompany,
           customerAddress: cust.custAddress,
           item: newItem,
-          discount,
+          discount: disc,
           gstRate: effectiveGstRate,
           assignedEmployeeId: emp?.id || profile.uid,
           assignedEmployeeName: emp?.name || profile.name,
           inventoryItemId: inventoryItemId || undefined,
-          inventoryConsumeQty: inventoryItemId ? inventoryConsumeQty : undefined,
+          inventoryConsumeQty: stockQty,
           internalNotes: 'Created via Give Service (open job)',
           orderPrefix: settings.orderPrefix || 'ORD',
           actor: profile,
         });
 
         setActiveJobId(created.orderId);
-        setBillDiscount(discount);
+        setBillDiscount(disc > 0 ? disc : '');
         setCompletedResult(null);
         setJobNotice(
           `Job ${created.orderNumber} created! Add more services if needed, then click Create Bill.`
         );
       }
 
-      setQuantity(1);
+      setQuantity('');
       setPrintSide('single');
-      setDiscount(0);
+      setDiscount('');
       setSpecifications('');
       setNewCust({ name: '', phone: '', companyName: '', address: '' });
     } catch (err) {
@@ -360,6 +403,19 @@ function GiveServiceContent() {
       setError('Select a service or enter a custom service name.');
       return;
     }
+    const qty = Number(quantity) || 0;
+    if (qty < 1) {
+      setError('Enter quantity (minimum 1).');
+      return;
+    }
+    if (unitPrice === '') {
+      setError('Enter rate / price.');
+      return;
+    }
+    const price = Math.max(0, Number(unitPrice) || 0);
+    const disc = Math.max(0, Number(discount) || 0);
+    const paidNow = Math.max(0, Number(customPaidAmount) || 0);
+    const stockQty = inventoryItemId ? Math.max(1, Number(inventoryConsumeQty) || 1) : undefined;
 
     setError(null);
     setJobNotice(null);
@@ -382,7 +438,7 @@ function GiveServiceContent() {
         customerAddress: cust.custAddress,
         serviceGroup,
         productName: serviceName.trim(),
-        quantity: Math.max(1, quantity),
+        quantity: qty,
         specifications,
         materialDetails,
         printingDetails:
@@ -390,10 +446,10 @@ function GiveServiceContent() {
             ? `Both Side (counted as 1 page · ${unitLabel})`
             : `Single Side (${unitLabel})`,
         designRequirements: '',
-        unitPrice: Math.max(0, unitPrice),
-        discount,
+        unitPrice: price,
+        discount: disc,
         gstRate: effectiveGstRate,
-        advancePayment: instantPaid ? previewTotals.totalAmount : customPaidAmount,
+        advancePayment: instantPaid ? previewTotals.totalAmount : paidNow,
         paymentMode,
         orderDate: today,
         expectedDeliveryDate: today,
@@ -401,7 +457,7 @@ function GiveServiceContent() {
         assignedEmployeeName: emp?.name || profile.name,
         orderStatus: instantPaid ? 'Delivered' : orderStatus,
         inventoryItemId: inventoryItemId || undefined,
-        inventoryConsumeQty: inventoryItemId ? inventoryConsumeQty : undefined,
+        inventoryConsumeQty: stockQty,
         internalNotes: 'Direct Bill via Give Service',
         orderPrefix: settings.orderPrefix || 'ORD',
         invoicePrefix: settings.invoicePrefix || 'INV',
@@ -413,14 +469,14 @@ function GiveServiceContent() {
         invoiceId: res.invoiceId,
         invoiceNumber: res.invoiceNumber,
         customerName: cust.custName,
-        serviceLabel: `${serviceName.trim()} × ${quantity}${printSide === 'both' ? ' (Both Side · 1 pg/sheet)' : ''}`,
+        serviceLabel: `${serviceName.trim()} × ${qty}${printSide === 'both' ? ' (Both Side · 1 pg/sheet)' : ''}`,
         totalAmount: previewTotals.totalAmount,
       });
-      setQuantity(1);
+      setQuantity('');
       setPrintSide('single');
-      setDiscount(0);
+      setDiscount('');
       setSpecifications('');
-      setCustomPaidAmount(0);
+      setCustomPaidAmount('');
       setNewCust({ name: '', phone: '', companyName: '', address: '' });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create direct bill');
@@ -458,7 +514,7 @@ function GiveServiceContent() {
         job: activeJob,
         discount: effectiveBillDiscount,
         gstRate: effectiveGstRate,
-        paidAmount: instantPaid ? billTotals.totalAmount : customPaidAmount,
+        paidAmount: instantPaid ? billTotals.totalAmount : Math.max(0, Number(customPaidAmount) || 0),
         paymentMode,
         orderStatus: instantPaid ? 'Delivered' : orderStatus,
         invoicePrefix: settings.invoicePrefix || 'INV',
@@ -475,7 +531,7 @@ function GiveServiceContent() {
       });
       setActiveJobId('');
       setBillDiscount(null);
-      setCustomPaidAmount(0);
+      setCustomPaidAmount('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create bill');
     } finally {
@@ -579,8 +635,10 @@ function GiveServiceContent() {
                   type="button"
                   onClick={() => {
                     setActiveJobId(job.id);
-                    setBillDiscount(job.discount);
+                    setBillDiscount(job.discount > 0 ? job.discount : '');
                     setJobNotice(null);
+                    const jobCust = customers.find((c) => c.id === job.customerId);
+                    applyCustomerSpecialRate(jobCust);
                   }}
                   className={`rounded-lg border px-3 py-1.5 text-left text-xs transition-colors cursor-pointer ${
                     isSelected
@@ -599,7 +657,7 @@ function GiveServiceContent() {
         </Card>
       )}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3 lg:items-start">
         <form onSubmit={handleAddToJob} className="space-y-6 lg:col-span-2">
           {error && (
             <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-[#DC2626]">
@@ -693,16 +751,32 @@ function GiveServiceContent() {
                   <Select
                     label="Customer *"
                     value={selectedCustomerId}
-                    onChange={(e) => setSelectedCustomerId(e.target.value)}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSelectedCustomerId(nextId);
+                      const nextCust = customers.find((c) => c.id === nextId);
+                      applyCustomerSpecialRate(nextCust);
+                    }}
                     required={!quickNewCustomer}
                   >
                     <option value="">-- Select customer ({branchCustomers.length}) --</option>
-                    {branchCustomers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} — {c.phone} {c.companyName ? `(${c.companyName})` : ''}
-                      </option>
-                    ))}
+                    {branchCustomers.map((c) => {
+                      const specialCount = Object.keys(c.specialRates || {}).length;
+                      return (
+                        <option key={c.id} value={c.id}>
+                          {c.name} — {c.phone} {c.companyName ? `(${c.companyName})` : ''}
+                          {specialCount > 0 ? ` ★ Special (${specialCount})` : ''}
+                        </option>
+                      );
+                    })}
                   </Select>
+                  {activeCustomer?.specialRates &&
+                    Object.keys(activeCustomer.specialRates).length > 0 && (
+                      <p className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-1.5 text-xs text-[#2563EB] font-medium">
+                        Special customer rates active for {activeCustomer.name} (
+                        {Object.keys(activeCustomer.specialRates).length} custom rates)
+                      </p>
+                    )}
                 </div>
               ) : (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -745,8 +819,12 @@ function GiveServiceContent() {
                   size="sm"
                   variant={customMode ? 'primary' : 'outline'}
                   onClick={() => {
-                    setCustomMode(!customMode);
-                    if (!customMode) setSelectedServiceId('');
+                    if (!customMode) {
+                      setCustomMode(true);
+                      clearSelectedService();
+                    } else {
+                      setCustomMode(false);
+                    }
                   }}
                 >
                   {customMode ? 'Pick from Catalogue' : 'Custom Service'}
@@ -778,62 +856,106 @@ function GiveServiceContent() {
                     <input
                       type="text"
                       value={serviceSearch}
-                      onChange={(e) => setServiceSearch(e.target.value)}
+                      onFocus={() => {
+                        if (serviceSearch.trim()) setServiceDropdownOpen(true);
+                      }}
+                      onBlur={() => setServiceDropdownOpen(false)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') setServiceDropdownOpen(false);
+                      }}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setServiceSearch(val);
+                        setServiceDropdownOpen(val.trim().length > 0);
+                      }}
                       placeholder="Search by code (e.g. 1, 41, 74) or name (e.g. ZX BW, Lamination)..."
                       className="w-full rounded-lg border border-[#E2E8F0] bg-white py-2 pr-3 pl-9 text-sm focus:border-[#2563EB] focus:outline-none"
                     />
-                  </div>
-
-                  <div className="space-y-5 max-h-125 overflow-y-auto pr-1">
-                    {groupedServices.map(([categoryName, items]) => (
-                      <div key={categoryName} className="space-y-2">
-                        <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-1">
-                          <h4 className="text-xs font-bold uppercase tracking-wide text-[#1E293B]">
-                            {categoryName}
-                          </h4>
-                          <span className="text-[11px] text-[#64748B]">{items.length} items</span>
-                        </div>
-                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3">
-                          {items.map((svc) => {
-                            const active = selectedServiceId === svc.id;
+                    {serviceDropdownOpen && serviceSearch.trim().length > 0 && (
+                      <div className="absolute z-20 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border border-[#E2E8F0] bg-white shadow-lg">
+                        {visibleServices.length === 0 ? (
+                          <div className="px-4 py-3 text-xs text-[#64748B]">
+                            No matching services found for &ldquo;{serviceSearch}&rdquo;
+                          </div>
+                        ) : (
+                          visibleServices.map((svc) => {
+                            const { rate, isSpecial } = getEffectiveServiceRate(
+                              activeCustomer,
+                              svc.productName,
+                              svc.defaultUnitPrice
+                            );
                             return (
                               <button
                                 key={svc.id}
                                 type="button"
-                                onClick={() => selectService(svc)}
-                                className={`rounded-xl border p-3 text-left transition-all cursor-pointer ${
-                                  active
-                                    ? 'border-[#2563EB] bg-blue-50/70 ring-1 ring-[#2563EB]'
-                                    : 'border-[#E2E8F0] bg-white hover:border-[#94A3B8] hover:bg-[#F8FAFC]'
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  selectService(svc);
+                                  setServiceDropdownOpen(false);
+                                }}
+                                className={`flex w-full items-center justify-between gap-2 border-b border-[#F1F5F9] px-3.5 py-2.5 text-left text-xs last:border-b-0 cursor-pointer ${
+                                  selectedServiceId === svc.id
+                                    ? 'bg-blue-50 text-[#2563EB]'
+                                    : 'hover:bg-[#F8FAFC] text-[#1E293B]'
                                 }`}
                               >
-                                <div className="flex items-start justify-between gap-2">
-                                  <div className="min-w-0">
-                                    {svc.code && (
-                                      <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-[#475569] mb-1">
-                                        #{svc.code}
-                                      </span>
-                                    )}
-                                    <p className="text-sm font-semibold text-[#1E293B] truncate">
-                                      {svc.productName}
-                                    </p>
-                                  </div>
-                                  <Badge tone={active ? 'blue' : 'slate'}>
-                                    {svc.defaultUnitPrice > 0
-                                      ? formatINR(svc.defaultUnitPrice)
-                                      : 'Custom'}
-                                  </Badge>
+                                <div className="min-w-0">
+                                  <span className="font-semibold">
+                                    {svc.code ? `#${svc.code} · ` : ''}
+                                    {svc.productName}
+                                  </span>
+                                  <span className="ml-2 text-[11px] text-[#64748B]">
+                                    ({svc.category || svc.serviceGroup})
+                                  </span>
                                 </div>
-                                <p className="mt-1 text-[11px] text-[#64748B]">
-                                  {svc.unitLabel || 'per unit'}
-                                </p>
+                                <Badge tone={isSpecial || selectedServiceId === svc.id ? 'blue' : 'slate'}>
+                                  {rate > 0 || isSpecial ? formatINR(rate) : 'Custom'}
+                                  {isSpecial ? ' ★' : ''}
+                                </Badge>
                               </button>
                             );
-                          })}
-                        </div>
+                          })
+                        )}
                       </div>
-                    ))}
+                    )}
                   </div>
+
+                  <Select
+                    label="Select Service *"
+                    value={selectedServiceId}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (!val) {
+                        clearSelectedService();
+                        return;
+                      }
+                      const found = servicesCatalog.find((s) => s.id === val);
+                      if (found) selectService(found);
+                    }}
+                  >
+                    <option value="">
+                      -- Choose service ({visibleServices.length} found) --
+                    </option>
+                    {groupedServices.map(([categoryName, items]) => (
+                      <optgroup key={categoryName} label={categoryName}>
+                        {items.map((svc) => {
+                          const { rate, isSpecial } = getEffectiveServiceRate(
+                            activeCustomer,
+                            svc.productName,
+                            svc.defaultUnitPrice
+                          );
+                          return (
+                            <option key={svc.id} value={svc.id}>
+                              {svc.code ? `#${svc.code} · ` : ''}
+                              {svc.productName} —{' '}
+                              {rate > 0 || isSpecial ? formatINR(rate) : 'Custom'}
+                              {isSpecial ? ' (Special)' : ''}
+                            </option>
+                          );
+                        })}
+                      </optgroup>
+                    ))}
+                  </Select>
                 </>
               )}
 
@@ -860,148 +982,244 @@ function GiveServiceContent() {
                 </div>
               )}
 
-              {/* Print Side + Quantity & Rate details */}
-              <div className="border-t border-[#E2E8F0] pt-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-[#1E293B]">Print / Xerox Side</span>
-                  <div className="inline-flex rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setPrintSide('single')}
-                      className={`rounded-md px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                        printSide === 'single'
-                          ? 'bg-white text-[#2563EB] shadow-xs'
-                          : 'text-[#64748B] hover:text-[#1E293B]'
-                      }`}
-                    >
-                      Single Side
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPrintSide('both')}
-                      className={`rounded-md px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                        printSide === 'both'
-                          ? 'bg-white text-[#2563EB] shadow-xs'
-                          : 'text-[#64748B] hover:text-[#1E293B]'
-                      }`}
-                    >
-                      Both Side (1 Page Count)
-                    </button>
+              {(customMode || Boolean(selectedServiceId)) && (
+                <div
+                  ref={quantityRateRef}
+                  className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 space-y-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-blue-100 pb-2.5">
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#2563EB]">
+                        Quantity & Rate
+                      </p>
+                      <p className="text-sm font-semibold text-[#1E293B]">
+                        {serviceName || 'Custom Service'}
+                      </p>
+                    </div>
+                    {!customMode && (
+                      <button
+                        type="button"
+                        onClick={clearSelectedService}
+                        className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-medium text-[#64748B] hover:text-[#1E293B] cursor-pointer"
+                      >
+                        <X className="size-3.5" />
+                        Change
+                      </button>
+                    )}
                   </div>
-                </div>
-                {printSide === 'both' && (
-                  <p className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-1.5 text-xs text-[#1E293B]">
-                    Both-side print/Xerox is counted as <strong>1 page</strong> (not 2 pages).
-                  </p>
-                )}
-              </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
-                <Input
-                  label={`Quantity (${unitLabel}) *`}
-                  type="number"
-                  min={1}
-                  value={quantity}
-                  onChange={(e) => setQuantity(Math.max(1, Number(e.target.value)))}
-                  required
-                />
-                <Input
-                  label="Rate (₹) *"
-                  type="number"
-                  step="0.01"
-                  min={0}
-                  value={unitPrice}
-                  onChange={(e) => setUnitPrice(Math.max(0, Number(e.target.value)))}
-                  required
-                />
-                <Input
-                  label="Discount (₹)"
-                  type="number"
-                  step="0.01"
-                  min={0}
-                  value={discount}
-                  onChange={(e) => setDiscount(Math.max(0, Number(e.target.value)))}
-                />
-                {settings.gstEnabled && (
-                  <Input
-                    label="GST (%)"
-                    type="number"
-                    step="0.5"
-                    min={0}
-                    max={28}
-                    value={effectiveGstRate}
-                    onChange={(e) => setCustomGstRate(Math.max(0, Number(e.target.value)))}
-                  />
-                )}
-              </div>
+                  {/* Print Side */}
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-[#1E293B]">Print / Xerox Side</span>
+                      <div className="inline-flex rounded-lg border border-[#E2E8F0] bg-white p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setPrintSide('single')}
+                          className={`rounded-md px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                            printSide === 'single'
+                              ? 'bg-[#EFF6FF] text-[#2563EB] shadow-xs'
+                              : 'text-[#64748B] hover:text-[#1E293B]'
+                          }`}
+                        >
+                          Single Side
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPrintSide('both')}
+                          className={`rounded-md px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                            printSide === 'both'
+                              ? 'bg-[#EFF6FF] text-[#2563EB] shadow-xs'
+                              : 'text-[#64748B] hover:text-[#1E293B]'
+                          }`}
+                        >
+                          Both Side (1 Page Count)
+                        </button>
+                      </div>
+                    </div>
+                    {printSide === 'both' && (
+                      <p className="rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs text-[#1E293B]">
+                        Both-side print/Xerox is counted as <strong>1 page</strong> (not 2 pages).
+                      </p>
+                    )}
+                  </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Input
-                  label="Job / Page Notes"
-                  value={specifications}
-                  onChange={(e) => setSpecifications(e.target.value)}
-                  placeholder="e.g. A4 Back-to-Back, 2 sets"
-                />
-                <Input
-                  label="Material / Paper"
-                  value={materialDetails}
-                  onChange={(e) => setMaterialDetails(e.target.value)}
-                />
-              </div>
-
-              {branchInventory.length > 0 && (
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <Select
-                    label="Deduct Stock Item (Optional)"
-                    value={inventoryItemId}
-                    onChange={(e) => setInventoryItemId(e.target.value)}
-                  >
-                    <option value="">-- No automatic stock deduction --</option>
-                    {branchInventory.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name} ({item.quantity} {item.unit})
-                      </option>
-                    ))}
-                  </Select>
-                  {inventoryItemId && (
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
                     <Input
-                      label="Stock Qty to Deduct"
+                      label={`Quantity (${unitLabel}) *`}
                       type="number"
                       min={1}
-                      value={inventoryConsumeQty}
-                      onChange={(e) => setInventoryConsumeQty(Math.max(1, Number(e.target.value)))}
+                      placeholder="Enter qty"
+                      value={quantity}
+                      onChange={(e) => setQuantity(parseNumInput(e.target.value, 0))}
+                      required
                     />
+                    <Input
+                      label="Rate (₹) *"
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      placeholder="0.00"
+                      value={unitPrice}
+                      onChange={(e) => setUnitPrice(parseNumInput(e.target.value, 0))}
+                      required
+                    />
+                    <Input
+                      label="Discount (₹)"
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      placeholder="0.00"
+                      value={discount}
+                      onChange={(e) => setDiscount(parseNumInput(e.target.value, 0))}
+                    />
+                    {settings.gstEnabled && (
+                      <Input
+                        label="GST (%)"
+                        type="number"
+                        step="0.5"
+                        min={0}
+                        max={28}
+                        placeholder="0"
+                        value={gstInputValue}
+                        onChange={(e) => setCustomGstRate(parseNumInput(e.target.value, 0))}
+                      />
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <Input
+                      label="Job / Page Notes"
+                      value={specifications}
+                      onChange={(e) => setSpecifications(e.target.value)}
+                      placeholder="e.g. A4 Back-to-Back, 2 sets"
+                    />
+                    <Input
+                      label="Material / Paper"
+                      value={materialDetails}
+                      onChange={(e) => setMaterialDetails(e.target.value)}
+                    />
+                  </div>
+
+                  {branchInventory.length > 0 && (
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <Select
+                        label="Deduct Stock Item (Optional)"
+                        value={inventoryItemId}
+                        onChange={(e) => setInventoryItemId(e.target.value)}
+                      >
+                        <option value="">-- No automatic stock deduction --</option>
+                        {branchInventory.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.name} ({item.quantity} {item.unit})
+                          </option>
+                        ))}
+                      </Select>
+                      {inventoryItemId && (
+                        <Input
+                          label="Stock Qty to Deduct"
+                          type="number"
+                          min={1}
+                          placeholder="1"
+                          value={inventoryConsumeQty}
+                          onChange={(e) => setInventoryConsumeQty(parseNumInput(e.target.value, 0))}
+                        />
+                      )}
+                    </div>
                   )}
+
+                  <div className="flex flex-wrap justify-end gap-2 pt-1">
+                    {!activeJob && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={submitting || billing}
+                        onClick={handleDirectBill}
+                      >
+                        <Receipt className="size-4" />
+                        {billing ? 'Creating Direct Bill...' : 'Direct Bill'}
+                      </Button>
+                    )}
+                    <Button type="submit" disabled={submitting || billing}>
+                      <Plus className="size-4" />
+                      {submitting
+                        ? 'Saving Job...'
+                        : activeJob
+                        ? 'Add Service to Job'
+                        : 'Create Job (Add More Before Bill)'}
+                    </Button>
+                  </div>
                 </div>
               )}
-              <div className="flex flex-wrap justify-end gap-2 pt-2">
-                {!activeJob && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={submitting || billing}
-                    onClick={handleDirectBill}
-                  >
-                    <Receipt className="size-4" />
-                    {billing ? 'Creating Direct Bill...' : 'Direct Bill'}
-                  </Button>
-                )}
-                <Button type="submit" disabled={submitting || billing}>
-                  <Plus className="size-4" />
-                  {submitting
-                    ? 'Saving Job...'
-                    : activeJob
-                    ? 'Add Service to Job'
-                    : 'Create Job (Add More Before Bill)'}
-                </Button>
-              </div>
+
+              {!customMode && (
+                <div className="space-y-2 pt-1">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-[#64748B]">
+                    Quick-Pick from Rate Card ({visibleServices.length})
+                  </p>
+                  <div className="space-y-5 max-h-125 overflow-y-auto pr-1">
+                    {groupedServices.map(([categoryName, items]) => (
+                      <div key={categoryName} className="space-y-2">
+                        <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-1">
+                          <h4 className="text-xs font-bold uppercase tracking-wide text-[#1E293B]">
+                            {categoryName}
+                          </h4>
+                          <span className="text-[11px] text-[#64748B]">{items.length} items</span>
+                        </div>
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3">
+                          {items.map((svc) => {
+                            const active = selectedServiceId === svc.id;
+                            const { rate, isSpecial } = getEffectiveServiceRate(
+                              activeCustomer,
+                              svc.productName,
+                              svc.defaultUnitPrice
+                            );
+                            return (
+                              <button
+                                key={svc.id}
+                                type="button"
+                                onClick={() => selectService(svc, activeCustomer, true)}
+                                className={`rounded-xl border p-3 text-left transition-all cursor-pointer ${
+                                  active
+                                    ? 'border-[#2563EB] bg-blue-50/70 ring-1 ring-[#2563EB]'
+                                    : 'border-[#E2E8F0] bg-white hover:border-[#94A3B8] hover:bg-[#F8FAFC]'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    {svc.code && (
+                                      <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-[#475569] mb-1">
+                                        #{svc.code}
+                                      </span>
+                                    )}
+                                    <p className="text-sm font-semibold text-[#1E293B] truncate">
+                                      {svc.productName}
+                                    </p>
+                                  </div>
+                                  <Badge tone={active || isSpecial ? 'blue' : 'slate'}>
+                                    {rate > 0 || isSpecial ? formatINR(rate) : 'Custom'}
+                                    {isSpecial ? ' ★' : ''}
+                                  </Badge>
+                                </div>
+                                <p className="mt-1 text-[11px] text-[#64748B]">
+                                  {svc.unitLabel || 'per unit'}
+                                </p>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </Card>
         </form>
 
         {/* Right Column: Active Job Items & Create Bill */}
-        <div className="space-y-6">
-          <Card className="sticky top-20">
+        <div className="space-y-6 lg:sticky lg:top-20 lg:self-start">
+          <Card className="lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
             <CardHeader
               title={activeJob ? `Job ${activeJob.orderNumber}` : 'Job & Bill Summary'}
               subtitle={
@@ -1066,8 +1284,9 @@ function GiveServiceContent() {
                     type="number"
                     min={0}
                     step="0.01"
-                    value={effectiveBillDiscount}
-                    onChange={(e) => setBillDiscount(Math.max(0, Number(e.target.value)))}
+                    placeholder="0.00"
+                    value={billDiscountInput}
+                    onChange={(e) => setBillDiscount(parseNumInput(e.target.value, 0))}
                   />
 
                   <div className="space-y-2 text-xs border-b border-[#E2E8F0] pb-3">
@@ -1108,8 +1327,9 @@ function GiveServiceContent() {
                         type="number"
                         min={0}
                         step="0.01"
+                        placeholder="0.00"
                         value={customPaidAmount}
-                        onChange={(e) => setCustomPaidAmount(Math.max(0, Number(e.target.value)))}
+                        onChange={(e) => setCustomPaidAmount(parseNumInput(e.target.value, 0))}
                       />
                       <Select
                         label="Job Status"
@@ -1165,7 +1385,7 @@ function GiveServiceContent() {
                     </p>
                     <p className="text-[#64748B] pt-1">Next Item to Add</p>
                     <p className="font-semibold text-[#2563EB]">
-                      {serviceName || 'None'} × {quantity}
+                      {serviceName || 'None'} × {Number(quantity) || 0}
                       {printSide === 'both' ? ' (Both Side · 1 pg)' : ''}
                     </p>
                   </div>
@@ -1208,8 +1428,9 @@ function GiveServiceContent() {
                         type="number"
                         min={0}
                         step="0.01"
+                        placeholder="0.00"
                         value={customPaidAmount}
-                        onChange={(e) => setCustomPaidAmount(Math.max(0, Number(e.target.value)))}
+                        onChange={(e) => setCustomPaidAmount(parseNumInput(e.target.value, 0))}
                       />
                       <Select
                         label="Job Status"

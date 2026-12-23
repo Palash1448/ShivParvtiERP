@@ -18,7 +18,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { useData } from '@/context/DataContext';
 import { createExpenseRecord, uploadReceiptWithFallback } from '@/lib/firestore-service';
-import { formatINR, formatIndianDate, todayIST } from '@/lib/format';
+import { formatINR, formatIndianDate, parseNumInput, todayIST, type NumInput } from '@/lib/format';
 import {
   EXPENSE_CATEGORIES,
   PAYMENT_MODES,
@@ -43,7 +43,7 @@ export default function ExpensesPage() {
     branchId: activeBranchFilter !== 'all' ? activeBranchFilter : profile?.branchId || 'branch-1',
     title: '',
     category: 'Raw Materials' as ExpenseCategory,
-    amount: 0,
+    amount: '' as NumInput,
     date: todayIST(0),
     paymentMethod: 'Cash' as PaymentMode,
     description: '',
@@ -118,7 +118,7 @@ export default function ExpensesPage() {
         branchId: targetBranchId,
         title: '',
         category: 'Raw Materials',
-        amount: 0,
+        amount: '',
         date: todayIST(0),
         paymentMethod: 'Cash',
         description: '',
@@ -321,8 +321,9 @@ export default function ExpensesPage() {
               type="number"
               step="0.01"
               min={1}
-              value={form.amount || ''}
-              onChange={(e) => setForm({ ...form, amount: Number(e.target.value) })}
+              placeholder="0.00"
+              value={form.amount}
+              onChange={(e) => setForm({ ...form, amount: parseNumInput(e.target.value, 0) })}
               required
             />
           </div>
