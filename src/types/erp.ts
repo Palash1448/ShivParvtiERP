@@ -350,6 +350,7 @@ export interface OrderLineItem {
 export interface Order {
   id: string;
   orderNumber: string;
+  invoiceNumber?: string;
   branchId: string;
   branchName: string;
   customerId: string;

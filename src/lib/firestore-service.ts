@@ -256,7 +256,6 @@ export async function createOrderWithSideEffects(input: CreateOrderInput) {
   const rand = String(Math.floor(100 + Math.random() * 900));
   const orderId = uid('ord');
   const orderNumber = `${input.orderPrefix || 'ORD'}-${stamp}-${rand}`;
-  const invoiceId = uid('invdoc');
   const invoiceNumber = `${input.invoicePrefix || 'INV'}-${stamp}-${rand}`;
 
   const totals = calculateOrderTotals({
@@ -295,12 +294,14 @@ export async function createOrderWithSideEffects(input: CreateOrderInput) {
     const orderDoc: Order = {
       id: orderId,
       orderNumber,
+      invoiceNumber,
       branchId: input.branchId,
       branchName: input.branchName,
       customerId: input.customerId,
       customerName: input.customerName,
       customerPhone: input.customerPhone,
       customerCompany: input.customerCompany || '',
+      customerAddress: input.customerAddress || '',
       serviceGroup: input.serviceGroup,
       productCategory: input.serviceGroup,
       productName: input.productName,
@@ -336,35 +337,6 @@ export async function createOrderWithSideEffects(input: CreateOrderInput) {
 
     tx.set(doc(firestore, 'orders', orderId), orderDoc);
 
-    const invoiceDoc: Invoice = {
-      id: invoiceId,
-      invoiceNumber,
-      orderId,
-      orderNumber,
-      branchId: input.branchId,
-      branchName: input.branchName,
-      customerId: input.customerId,
-      customerName: input.customerName,
-      customerPhone: input.customerPhone,
-      customerCompany: input.customerCompany || '',
-      customerAddress: input.customerAddress || '',
-      productName: input.productName,
-      serviceGroup: input.serviceGroup,
-      quantity: input.quantity,
-      unitPrice: input.unitPrice,
-      subtotal: totals.subtotal,
-      discount: totals.discount,
-      gstRate: totals.gstRate,
-      gstAmount: totals.gstAmount,
-      totalAmount: totals.totalAmount,
-      paidAmount: totals.paidAmount,
-      remainingBalance: totals.remainingBalance,
-      paymentStatus: totals.paymentStatus,
-      issuedAt: input.orderDate,
-      createdByName: input.actor.name,
-    };
-    tx.set(doc(firestore, 'invoices', invoiceId), invoiceDoc);
-
     if (totals.advancePayment > 0) {
       const paymentId = uid('pay');
       const paymentDoc: Payment = {
@@ -372,7 +344,7 @@ export async function createOrderWithSideEffects(input: CreateOrderInput) {
         branchId: input.branchId,
         orderId,
         orderNumber,
-        invoiceId,
+        invoiceId: orderId,
         invoiceNumber,
         customerId: input.customerId,
         customerName: input.customerName,
@@ -475,7 +447,7 @@ export async function createOrderWithSideEffects(input: CreateOrderInput) {
     details: `${input.productName} x ${input.quantity} for ${input.customerName}`,
   });
 
-  return { orderId, orderNumber, invoiceId, invoiceNumber };
+  return { orderId, orderNumber, invoiceId: orderId, invoiceNumber };
 }
 
 export function getJobItems(job: Order): OrderLineItem[] {
@@ -649,7 +621,6 @@ export async function createBillForJob(params: {
   const today = todayIST(0);
   const stamp = today.replace(/-/g, '').slice(2);
   const rand = String(Math.floor(100 + Math.random() * 900));
-  const invoiceId = uid('invdoc');
   const invoiceNumber = `${params.invoicePrefix || 'INV'}-${stamp}-${rand}`;
 
   const items = getJobItems(params.job);
@@ -690,6 +661,7 @@ export async function createBillForJob(params: {
 
     tx.update(jobRef, {
       billed: true,
+      invoiceNumber,
       items,
       productName: summary.productName,
       quantity: summary.totalQty,
@@ -709,36 +681,6 @@ export async function createBillForJob(params: {
       updatedAt: now,
     });
 
-    const invoiceDoc: Invoice = {
-      id: invoiceId,
-      invoiceNumber,
-      orderId: params.job.id,
-      orderNumber: params.job.orderNumber,
-      branchId: params.job.branchId,
-      branchName: params.job.branchName,
-      customerId: params.job.customerId,
-      customerName: params.job.customerName,
-      customerPhone: params.job.customerPhone,
-      customerCompany: params.job.customerCompany || '',
-      customerAddress: params.job.customerAddress || '',
-      productName: summary.productName,
-      serviceGroup: summary.first.serviceGroup,
-      items,
-      quantity: summary.totalQty,
-      unitPrice: summary.unitPrice,
-      subtotal: totals.subtotal,
-      discount: totals.discount,
-      gstRate: totals.gstRate,
-      gstAmount: totals.gstAmount,
-      totalAmount: totals.totalAmount,
-      paidAmount: totals.paidAmount,
-      remainingBalance: totals.remainingBalance,
-      paymentStatus: totals.paymentStatus,
-      issuedAt: today,
-      createdByName: params.actor.name,
-    };
-    tx.set(doc(firestore, 'invoices', invoiceId), invoiceDoc);
-
     if (totals.paidAmount > 0) {
       const paymentId = uid('pay');
       const paymentDoc: Payment = {
@@ -746,7 +688,7 @@ export async function createBillForJob(params: {
         branchId: params.job.branchId,
         orderId: params.job.id,
         orderNumber: params.job.orderNumber,
-        invoiceId,
+        invoiceId: params.job.id,
         invoiceNumber,
         customerId: params.job.customerId,
         customerName: params.job.customerName,
@@ -835,7 +777,7 @@ export async function createBillForJob(params: {
   return {
     orderId: params.job.id,
     orderNumber: params.job.orderNumber,
-    invoiceId,
+    invoiceId: params.job.id,
     invoiceNumber,
     totalAmount: totals.totalAmount,
   };
@@ -952,7 +894,6 @@ export async function recordOrderPayment(params: {
     const isRealCustomer = Boolean(order.customerId && order.customerId !== 'walk-in');
     const custRef = isRealCustomer ? doc(firestore, 'customers', order.customerId) : null;
     const custSnap = custRef ? await tx.get(custRef) : null;
-    const invRef = invoice ? doc(firestore, 'invoices', invoice.id) : null;
 
     const currentOrder = (orderSnap.data() as Order) || order;
     const newPaid = Math.round((currentOrder.paidAmount + cleanAmount) * 100) / 100;
@@ -965,14 +906,6 @@ export async function recordOrderPayment(params: {
       paymentStatus: newStatus,
       updatedAt: now,
     });
-
-    if (invRef) {
-      tx.update(invRef, {
-        paidAmount: newPaid,
-        remainingBalance: newBalance,
-        paymentStatus: newStatus,
-      });
-    }
 
     if (custRef && custSnap?.exists()) {
       const cust = custSnap.data() as Customer;
@@ -1760,7 +1693,6 @@ export async function seedDemoDatabase(ownerUid: string, ownerEmail: string) {
     ...dataset.customers.map((c) => ({ col: 'customers', id: c.id, data: c })),
     ...dataset.inventory.map((i) => ({ col: 'inventory', id: i.id, data: i })),
     ...dataset.orders.map((o) => ({ col: 'orders', id: o.id, data: o })),
-    ...dataset.invoices.map((iv) => ({ col: 'invoices', id: iv.id, data: iv })),
     ...dataset.payments.map((p) => ({ col: 'payments', id: p.id, data: p })),
     ...dataset.expenses.map((ex) => ({ col: 'expenses', id: ex.id, data: ex })),
     ...dataset.stockMovements.map((sm) => ({ col: 'stock_movements', id: sm.id, data: sm })),

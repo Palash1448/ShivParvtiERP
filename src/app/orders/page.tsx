@@ -19,7 +19,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useData } from '@/context/DataContext';
 import { downloadInvoicePDF } from '@/lib/exports';
 import { getJobItems, updateOrderStatus } from '@/lib/firestore-service';
-import { formatINR, formatIndianDate } from '@/lib/format';
+import { formatINR, formatIndianDate, orderToInvoice } from '@/lib/format';
 import { ORDER_STATUSES, SERVICE_CATEGORIES, type Order, type OrderStatus } from '@/types/erp';
 
 const PAGE_SIZE = 10;
@@ -262,11 +262,11 @@ export default function OrdersPage() {
                               variant="ghost"
                               title="Download Invoice PDF"
                               onClick={() => {
-                                const inv = scopedInvoices.find((iv) => iv.orderId === o.id);
-                                if (inv) {
-                                  const br = branches.find((b) => b.id === o.branchId);
-                                  downloadInvoicePDF(inv, settings, br);
-                                }
+                                const inv =
+                                  scopedInvoices.find((iv) => iv.orderId === o.id) ||
+                                  orderToInvoice(o, settings.invoicePrefix);
+                                const br = branches.find((b) => b.id === o.branchId);
+                                downloadInvoicePDF(inv, settings, br);
                               }}
                             >
                               <FileDown className="h-4 w-4" />
@@ -408,11 +408,11 @@ export default function OrdersPage() {
               <Button
                 size="sm"
                 onClick={() => {
-                  const inv = scopedInvoices.find((iv) => iv.orderId === inspectOrder.id);
-                  if (inv) {
-                    const br = branches.find((b) => b.id === inspectOrder.branchId);
-                    downloadInvoicePDF(inv, settings, br);
-                  }
+                  const inv =
+                    scopedInvoices.find((iv) => iv.orderId === inspectOrder.id) ||
+                    orderToInvoice(inspectOrder, settings.invoicePrefix);
+                  const br = branches.find((b) => b.id === inspectOrder.branchId);
+                  downloadInvoicePDF(inv, settings, br);
                 }}
               >
                 <FileDown className="h-4 w-4" />

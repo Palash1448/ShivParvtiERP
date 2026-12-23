@@ -1,6 +1,6 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import type { DatePreset, PaymentStatus } from '../types/erp';
+import type { DatePreset, Invoice, Order, PaymentStatus } from '../types/erp';
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -68,6 +68,43 @@ export function parseNumInput(val: string, min?: number): NumInput {
   const num = Number(val);
   if (Number.isNaN(num)) return '';
   return min !== undefined ? Math.max(min, num) : num;
+}
+
+export function orderToInvoice(order: Order, invoicePrefix = 'INV'): Invoice {
+  const invoiceNumber =
+    order.invoiceNumber ||
+    (order.orderNumber.startsWith('ORD')
+      ? order.orderNumber.replace(/^ORD/, invoicePrefix)
+      : `${invoicePrefix}-${order.orderNumber}`);
+
+  return {
+    id: order.id,
+    invoiceNumber,
+    orderId: order.id,
+    orderNumber: order.orderNumber,
+    branchId: order.branchId,
+    branchName: order.branchName,
+    customerId: order.customerId,
+    customerName: order.customerName,
+    customerPhone: order.customerPhone,
+    customerCompany: order.customerCompany || '',
+    customerAddress: order.customerAddress || '',
+    productName: order.productName,
+    serviceGroup: order.serviceGroup,
+    items: order.items,
+    quantity: order.quantity,
+    unitPrice: order.unitPrice,
+    subtotal: order.subtotal,
+    discount: order.discount,
+    gstRate: order.gstRate,
+    gstAmount: order.gstAmount,
+    totalAmount: order.totalAmount,
+    paidAmount: order.paidAmount,
+    remainingBalance: order.remainingBalance,
+    paymentStatus: order.paymentStatus,
+    issuedAt: order.orderDate,
+    createdByName: order.createdByName,
+  };
 }
 
 export function derivePaymentStatus(totalAmount: number, paidAmount: number): PaymentStatus {

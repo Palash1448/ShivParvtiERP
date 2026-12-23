@@ -9,6 +9,7 @@ import {
   subscribeNotifications,
   subscribeStockTransfers,
 } from '@/lib/firestore-service';
+import { orderToInvoice } from '@/lib/format';
 import { DEFAULT_BRANCHES, DEFAULT_SETTINGS, mergeRateCardPricing } from '@/lib/seed-data';
 import type {
   ActivityLog,
@@ -67,7 +68,6 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
-  const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [stockMovements, setStockMovements] = useState<StockMovement[]>([]);
@@ -168,13 +168,6 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         },
         handleSnapErr
       ),
-      subscribeBranchCollection<Invoice>(
-        'invoices',
-        isSuperAdmin,
-        branchId,
-        (items) => setInvoices(items.sort((a, b) => b.issuedAt.localeCompare(a.issuedAt))),
-        handleSnapErr
-      ),
       subscribeBranchCollection<Payment>(
         'payments',
         isSuperAdmin,
@@ -228,6 +221,14 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     return <T extends { branchId: string }>(arr: T[]) =>
       activeBranchFilter === 'all' ? arr : arr.filter((item) => item.branchId === activeBranchFilter);
   }, [activeBranchFilter]);
+
+  const invoices = useMemo(
+    () =>
+      orders
+        .filter((o) => o.billed !== false && o.orderStatus !== 'Cancelled')
+        .map((o) => orderToInvoice(o, settings.invoicePrefix || 'INV')),
+    [orders, settings.invoicePrefix]
+  );
 
   const unreadNotificationsCount = useMemo(() => {
     if (!profile) return 0;
