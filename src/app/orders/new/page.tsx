@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { CheckCircle2, Search, UserPlus } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { SummaryQtyControl } from '@/components/SummaryQtyControls';
 import { Button, Card, CardHeader, Input, Select, Textarea } from '@/components/ui';
 import { useAuth } from '@/context/AuthContext';
 import { useData } from '@/context/DataContext';
@@ -608,6 +609,14 @@ export default function NewOrderPage() {
             </h3>
 
             <div className="space-y-3">
+              <div className="rounded-lg bg-[#F8FAFC] p-3 border border-[#E2E8F0]">
+                <SummaryQtyControl
+                  label="Quantity"
+                  value={quantity}
+                  onChange={setQuantity}
+                  disabled={submitting}
+                />
+              </div>
               <div className={settings.gstEnabled ? 'grid grid-cols-2 gap-3' : 'space-y-3'}>
                 {settings.gstEnabled && (
                   <Input

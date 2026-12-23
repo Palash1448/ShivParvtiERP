@@ -13,6 +13,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { JobItemsSummaryList, SummaryQtyControl } from '@/components/SummaryQtyControls';
 import { Badge, Button, Card, CardHeader, Input, Select } from '@/components/ui';
 import { useAuth } from '@/context/AuthContext';
 import { useData } from '@/context/DataContext';
@@ -98,6 +99,7 @@ export default function JamboPage() {
 
   const [activeJobId, setActiveJobId] = useState('');
   const [billDiscount, setBillDiscount] = useState<NumInput | null>(null);
+  const [qtyDrafts, setQtyDrafts] = useState<Record<string, NumInput>>({});
   const [savingPreset, setSavingPreset] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [billing, setBilling] = useState(false);
@@ -252,13 +254,28 @@ export default function JamboPage() {
     }
   };
 
+  const effectiveJobItems = useMemo(
+    () =>
+      activeJobItems.map((item) => {
+        const draft = qtyDrafts[item.id];
+        if (draft === undefined) return item;
+        const qty = Math.max(0, Number(draft) || 0);
+        return {
+          ...item,
+          quantity: qty,
+          lineTotal: Math.round(qty * item.unitPrice * 100) / 100,
+        };
+      }),
+    [activeJobItems, qtyDrafts]
+  );
+
   const billDiscountInput: NumInput =
     billDiscount !== null ? billDiscount : activeJob ? (activeJob.discount > 0 ? activeJob.discount : '') : discount;
   const effectiveBillDiscount = Math.max(0, Number(billDiscountInput) || 0);
 
   const activeJobSubtotal = useMemo(
-    () => Math.round(activeJobItems.reduce((s, item) => s + item.lineTotal, 0) * 100) / 100,
-    [activeJobItems]
+    () => Math.round(effectiveJobItems.reduce((s, item) => s + item.lineTotal, 0) * 100) / 100,
+    [effectiveJobItems]
   );
 
   const billTotals = useMemo(
@@ -506,14 +523,59 @@ export default function JamboPage() {
     }
   };
 
+  const handleCommitJobItemQty = async (itemId: string, nextQty: number) => {
+    setQtyDrafts((prev) => {
+      const next = { ...prev };
+      delete next[itemId];
+      return next;
+    });
+    if (!activeJob) return;
+    const target = activeJobItems.find((i) => i.id === itemId);
+    const safeQty = Math.max(1, Math.round(nextQty));
+    if (!target || target.quantity === safeQty) return;
+    setError(null);
+    setSubmitting(true);
+    try {
+      const nextItems = activeJobItems.map((item) =>
+        item.id === itemId
+          ? {
+              ...item,
+              quantity: safeQty,
+              lineTotal: Math.round(safeQty * item.unitPrice * 100) / 100,
+            }
+          : item
+      );
+      await updateOpenJobItems({
+        job: activeJob,
+        items: nextItems,
+        discount: effectiveBillDiscount,
+        gstRate: effectiveGstRate,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update quantity');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleCreateBill = async () => {
     if (!profile || !activeJob) return;
     setError(null);
     setJobNotice(null);
     setBilling(true);
     try {
+      const finalizedItems = activeJobItems.map((item) => {
+        const draft = qtyDrafts[item.id];
+        if (draft === undefined) return item;
+        const safeQty = Math.max(1, Number(draft) || item.quantity);
+        return {
+          ...item,
+          quantity: safeQty,
+          lineTotal: Math.round(safeQty * item.unitPrice * 100) / 100,
+        };
+      });
       const res = await createBillForJob({
-        job: activeJob,
+        job: { ...activeJob, items: finalizedItems },
         discount: effectiveBillDiscount,
         gstRate: effectiveGstRate,
         paidAmount: instantPaid ? billTotals.totalAmount : Math.max(0, Number(customPaidAmount) || 0),
@@ -528,11 +590,12 @@ export default function JamboPage() {
         invoiceId: res.invoiceId,
         invoiceNumber: res.invoiceNumber,
         customerName: activeJob.customerName,
-        label: `${activeJobItems.length} item(s)`,
+        label: `${finalizedItems.length} item(s)`,
         totalAmount: res.totalAmount,
       });
       setActiveJobId('');
       setBillDiscount(null);
+      setQtyDrafts({});
       setCustomPaidAmount('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create bill');
@@ -610,6 +673,7 @@ export default function JamboPage() {
               onClick={() => {
                 setActiveJobId('');
                 setBillDiscount(null);
+                setQtyDrafts({});
                 setJobNotice(null);
               }}
             >
@@ -628,6 +692,7 @@ export default function JamboPage() {
                   onClick={() => {
                     setActiveJobId(job.id);
                     setBillDiscount(job.discount > 0 ? job.discount : '');
+                    setQtyDrafts({});
                     setJobNotice(null);
                     const jobCust = customers.find((c) => c.id === job.customerId);
                     applyJamboCustomerRate(jobCust);
@@ -1105,39 +1170,14 @@ export default function JamboPage() {
                     <p className="text-xs font-semibold uppercase tracking-wide text-[#64748B]">
                       Job Items ({activeJobItems.length})
                     </p>
-                    <div className="divide-y divide-[#E2E8F0] rounded-lg border border-[#E2E8F0] max-h-56 overflow-y-auto">
-                      {activeJobItems.map((item) => (
-                        <div
-                          key={item.id}
-                          className="flex items-start justify-between gap-2 px-3 py-2 text-xs"
-                        >
-                          <div className="min-w-0">
-                            <p className="font-semibold text-[#1E293B] truncate">
-                              {item.productName}
-                            </p>
-                            <p className="text-[#64748B]">
-                              {item.quantity} × {formatINR(item.unitPrice)}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="font-semibold text-[#1E293B]">
-                              {formatINR(item.lineTotal)}
-                            </span>
-                            {activeJobItems.length > 1 && (
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveJobItem(item.id)}
-                                disabled={submitting || billing}
-                                className="text-[#DC2626] hover:bg-red-50 rounded p-0.5 cursor-pointer"
-                                title="Remove item"
-                              >
-                                <Trash2 className="size-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                    <JobItemsSummaryList
+                      items={activeJobItems}
+                      qtyDrafts={qtyDrafts}
+                      disabled={submitting || billing}
+                      onDraftChange={(id, val) => setQtyDrafts((prev) => ({ ...prev, [id]: val }))}
+                      onCommitQty={handleCommitJobItemQty}
+                      onRemoveItem={handleRemoveJobItem}
+                    />
                   </div>
 
                   <Input
@@ -1254,6 +1294,14 @@ export default function JamboPage() {
                     <p className="font-semibold text-[#2563EB]">
                       {totalSqFt} sq.ft ({numericQty} × {formatINR(unitPrice)})
                     </p>
+                    <div className="pt-2 border-t border-[#E2E8F0]">
+                      <SummaryQtyControl
+                        label="Quantity (Pieces)"
+                        value={quantity}
+                        onChange={setQuantity}
+                        disabled={submitting || billing}
+                      />
+                    </div>
                   </div>
 
                   <div className="space-y-2 text-xs border-b border-[#E2E8F0] pb-3">
