@@ -228,22 +228,40 @@ function GiveServiceContent() {
     [activeJobSubtotal, effectiveBillDiscount, effectiveGstRate, instantPaid, customPaidAmount]
   );
 
-  const previewTotals = useMemo(
-    () =>
-      calculateOrderTotals({
-        quantity,
-        unitPrice,
-        discount,
-        gstRate: effectiveGstRate,
-        advancePayment: instantPaid ? Number.MAX_SAFE_INTEGER : customPaidAmount,
-      }),
-    [quantity, unitPrice, discount, effectiveGstRate, instantPaid, customPaidAmount]
-  );
-
   const selectedCustomer = customers.find((c) => c.id === selectedCustomerId);
   const activeCustomer = activeJob
     ? customers.find((c) => c.id === activeJob.customerId)
     : selectedCustomer;
+
+  const selectedService = useMemo(
+    () => servicesCatalog.find((s) => s.id === selectedServiceId) || null,
+    [servicesCatalog, selectedServiceId]
+  );
+  const selectedRateInfo = useMemo(
+    () =>
+      selectedService
+        ? getEffectiveServiceRate(
+            activeCustomer,
+            selectedService.productName,
+            selectedService.defaultUnitPrice
+          )
+        : null,
+    [selectedService, activeCustomer]
+  );
+  const rateLocked = !isSuperAdmin && Boolean(selectedRateInfo && selectedRateInfo.rate > 0);
+  const effectiveUnitPrice: NumInput = rateLocked ? selectedRateInfo!.rate : unitPrice;
+
+  const previewTotals = useMemo(
+    () =>
+      calculateOrderTotals({
+        quantity,
+        unitPrice: effectiveUnitPrice,
+        discount,
+        gstRate: effectiveGstRate,
+        advancePayment: instantPaid ? Number.MAX_SAFE_INTEGER : customPaidAmount,
+      }),
+    [quantity, effectiveUnitPrice, discount, effectiveGstRate, instantPaid, customPaidAmount]
+  );
 
   const selectService = (
     svc: ProductPricingConfig,
@@ -332,11 +350,11 @@ function GiveServiceContent() {
       setError('Enter quantity (minimum 1).');
       return;
     }
-    if (unitPrice === '') {
+    if (effectiveUnitPrice === '') {
       setError('Enter rate / price.');
       return;
     }
-    const price = Math.max(0, Number(unitPrice) || 0);
+    const price = Math.max(0, Number(effectiveUnitPrice) || 0);
     const disc = Math.max(0, Number(discount) || 0);
     const stockQty = inventoryItemId ? Math.max(1, Number(inventoryConsumeQty) || 1) : undefined;
 
@@ -426,11 +444,11 @@ function GiveServiceContent() {
       setError('Enter quantity (minimum 1).');
       return;
     }
-    if (unitPrice === '') {
+    if (effectiveUnitPrice === '') {
       setError('Enter rate / price.');
       return;
     }
-    const price = Math.max(0, Number(unitPrice) || 0);
+    const price = Math.max(0, Number(effectiveUnitPrice) || 0);
     const disc = Math.max(0, Number(discount) || 0);
     const paidNow = Math.max(0, Number(customPaidAmount) || 0);
     const stockQty = inventoryItemId ? Math.max(1, Number(inventoryConsumeQty) || 1) : undefined;
@@ -880,21 +898,23 @@ function GiveServiceContent() {
               title="2. Choose Service"
               subtitle="Click any service (e.g. Black & White Xerox) or enter a custom one"
               action={
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={customMode ? 'primary' : 'outline'}
-                  onClick={() => {
-                    if (!customMode) {
-                      setCustomMode(true);
-                      clearSelectedService();
-                    } else {
-                      setCustomMode(false);
-                    }
-                  }}
-                >
-                  {customMode ? 'Pick from Catalogue' : 'Custom Service'}
-                </Button>
+                isSuperAdmin ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={customMode ? 'primary' : 'outline'}
+                    onClick={() => {
+                      if (!customMode) {
+                        setCustomMode(true);
+                        clearSelectedService();
+                      } else {
+                        setCustomMode(false);
+                      }
+                    }}
+                  >
+                    {customMode ? 'Pick from Catalogue' : 'Custom Service'}
+                  </Button>
+                ) : undefined
               }
             />
             <div className="p-5 space-y-4">
@@ -1121,13 +1141,17 @@ function GiveServiceContent() {
                       required
                     />
                     <Input
-                      label="Rate (₹) *"
+                      label={rateLocked ? 'Rate (₹) — Fixed by Super Admin' : 'Rate (₹) *'}
                       type="number"
                       step="0.01"
                       min={0}
                       placeholder="0.00"
-                      value={unitPrice}
-                      onChange={(e) => setUnitPrice(parseNumInput(e.target.value, 0))}
+                      disabled={rateLocked}
+                      value={effectiveUnitPrice}
+                      onChange={(e) => {
+                        if (rateLocked) return;
+                        setUnitPrice(parseNumInput(e.target.value, 0));
+                      }}
                       required
                     />
                     <Input

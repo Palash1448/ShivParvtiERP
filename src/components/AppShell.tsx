@@ -43,6 +43,7 @@ const SIDEBAR_STORAGE_KEY = 'sp_sidebar_collapsed';
 const SIDEBAR_EVENT = 'sp-sidebar-toggle';
 const BRANCH_ALLOWED_PATHS = new Set([
   '/services/give',
+  '/jumbo',
   '/jambo',
   '/orders/new',
   '/orders',
@@ -125,7 +126,7 @@ export function AppShell({
   const superAdminNav: NavItem[] = [
     { label: 'Give Service', href: '/services/give', icon: Printer },
     { label: 'Add Services', href: '/services', icon: ListPlus },
-    { label: 'Jambo', href: '/jambo', icon: Maximize2 },
+    { label: 'Jumbo', href: '/jumbo', icon: Maximize2 },
     { label: 'Overview', href: '/dashboard', icon: LayoutDashboard },
     { label: 'Branches', href: '/branches', icon: Building2 },
     { label: 'Orders', href: '/orders', icon: ClipboardList },
@@ -142,7 +143,7 @@ export function AppShell({
 
   const branchNav: NavItem[] = [
     { label: 'Give Service', href: '/services/give', icon: Printer },
-    { label: 'Jambo', href: '/jambo', icon: Maximize2 },
+    { label: 'Jumbo', href: '/jumbo', icon: Maximize2 },
     { label: 'New Order', href: '/orders/new', icon: PlusCircle },
     { label: 'Orders', href: '/orders', icon: ClipboardList },
     { label: 'Customers', href: '/customers', icon: Users },

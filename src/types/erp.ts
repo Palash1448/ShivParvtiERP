@@ -261,8 +261,10 @@ export function getEffectiveServiceRate(
       return { rate: rates[serviceName], isSpecial: true };
     }
     const lower = serviceName.trim().toLowerCase();
+    const legacyLower = lower.startsWith('jumbo ') ? lower.replace(/^jumbo /, 'jambo ') : lower;
     for (const [k, v] of Object.entries(rates)) {
-      if (k.trim().toLowerCase() === lower && typeof v === 'number') {
+      const keyLower = k.trim().toLowerCase();
+      if ((keyLower === lower || keyLower === legacyLower) && typeof v === 'number') {
         return { rate: v, isSpecial: true };
       }
     }

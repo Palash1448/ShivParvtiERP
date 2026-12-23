@@ -7,14 +7,14 @@ import { saveCustomer } from '@/lib/firestore-service';
 import { formatINR, parseNumInput, type NumInput } from '@/lib/format';
 import type { Customer, ProductPricingConfig } from '@/types/erp';
 
-const JAMBO_RATE_OPTIONS = [
-  { name: 'Jambo B/W', defaultRate: 15, unitLabel: 'per sq.ft' },
-  { name: 'Jambo Color Print', defaultRate: 25, unitLabel: 'per sq.ft' },
-  { name: 'Jambo Color Xerox', defaultRate: 35, unitLabel: 'per sq.ft' },
-  { name: 'Jambo Lamination', defaultRate: 50, unitLabel: 'per sq.ft' },
-  { name: 'Jambo Norvay 120GSM', defaultRate: 50, unitLabel: 'per sq.ft' },
-  { name: 'Jambo 240GSM Photopaper', defaultRate: 80, unitLabel: 'per sq.ft' },
-  { name: 'Jambo Canvay', defaultRate: 200, unitLabel: 'per sq.ft' },
+const JUMBO_RATE_OPTIONS = [
+  { name: 'Jumbo B/W', defaultRate: 15, unitLabel: 'per sq.ft' },
+  { name: 'Jumbo Color Print', defaultRate: 25, unitLabel: 'per sq.ft' },
+  { name: 'Jumbo Color Xerox', defaultRate: 35, unitLabel: 'per sq.ft' },
+  { name: 'Jumbo Lamination', defaultRate: 50, unitLabel: 'per sq.ft' },
+  { name: 'Jumbo Norvay 120GSM', defaultRate: 50, unitLabel: 'per sq.ft' },
+  { name: 'Jumbo 240GSM Photopaper', defaultRate: 80, unitLabel: 'per sq.ft' },
+  { name: 'Jumbo Canvay', defaultRate: 200, unitLabel: 'per sq.ft' },
 ];
 
 export function SpecialRatesEditor({
@@ -34,7 +34,7 @@ export function SpecialRatesEditor({
         code: s.code,
       });
     }
-    for (const j of JAMBO_RATE_OPTIONS) {
+    for (const j of JUMBO_RATE_OPTIONS) {
       if (!map.has(j.name)) map.set(j.name, j);
     }
     return Array.from(map.values());

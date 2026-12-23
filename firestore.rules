@@ -80,11 +80,7 @@ service cloud.firestore {
 
     match /settings/{docId} {
       allow read: if isActiveUser();
-      allow create, delete: if isSuperAdmin();
-      allow update: if isSuperAdmin() || (
-        isActiveUser() &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['productPricing', 'rateCardVersion'])
-      );
+      allow write: if isSuperAdmin();
     }
 
     match /employees/{empId} {
@@ -103,8 +99,15 @@ service cloud.firestore {
     // Branch-isolated operational collections
     match /customers/{docId} {
       allow read: if resource == null ? isActiveUser() : canAccessBranch(resource.data.branchId);
-      allow create: if canAccessBranch(request.resource.data.branchId);
-      allow update: if canAccessBranch(resource.data.branchId) && canAccessBranch(request.resource.data.branchId);
+      allow create: if canAccessBranch(request.resource.data.branchId) && (
+        isSuperAdmin() ||
+        !request.resource.data.keys().hasAny(['specialRates', 'isSpecialCustomer'])
+      );
+      allow update: if canAccessBranch(resource.data.branchId) &&
+        canAccessBranch(request.resource.data.branchId) && (
+          isSuperAdmin() ||
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['specialRates', 'isSpecialCustomer'])
+        );
       allow delete: if isSuperAdmin() || (isBranchManager() && resource.data.branchId == userBranchId());
     }
 

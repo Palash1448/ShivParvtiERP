@@ -103,16 +103,32 @@ export default function NewOrderPage() {
 
   const selectedCustomer = customers.find((c) => c.id === selectedCustomerId);
 
+  const matchedPreset = useMemo(
+    () => settings.productPricing?.find((p) => p.productName === productName),
+    [settings.productPricing, productName]
+  );
+  const resolvedCatalogRate = useMemo(() => {
+    if (!matchedPreset) return 0;
+    return getEffectiveServiceRate(
+      selectedCustomer,
+      productName,
+      matchedPreset.defaultUnitPrice
+    ).rate;
+  }, [matchedPreset, selectedCustomer, productName]);
+
+  const priceLocked = !isSuperAdmin && resolvedCatalogRate > 0;
+  const effectiveUnitPrice: NumInput = priceLocked ? resolvedCatalogRate : unitPrice;
+
   const totals = useMemo(
     () =>
       calculateOrderTotals({
         quantity,
-        unitPrice,
+        unitPrice: effectiveUnitPrice,
         discount,
         gstRate: effectiveGstRate,
         advancePayment,
       }),
-    [quantity, unitPrice, discount, effectiveGstRate, advancePayment]
+    [quantity, effectiveUnitPrice, discount, effectiveGstRate, advancePayment]
   );
 
   const handleGroupChange = (group: ServiceGroup) => {
@@ -142,11 +158,11 @@ export default function NewOrderPage() {
       setError('Enter quantity (minimum 1).');
       return;
     }
-    if (unitPrice === '') {
+    if (effectiveUnitPrice === '') {
       setError('Enter unit price.');
       return;
     }
-    const price = Math.max(0, Number(unitPrice) || 0);
+    const price = Math.max(0, Number(effectiveUnitPrice) || 0);
     const disc = Math.max(0, Number(discount) || 0);
     const adv = Math.max(0, Number(advancePayment) || 0);
     const stockQty = inventoryItemId ? Math.max(1, Number(inventoryConsumeQty) || 1) : undefined;
@@ -469,13 +485,17 @@ export default function NewOrderPage() {
                   required
                 />
                 <Input
-                  label="Unit Price (₹) *"
+                  label={priceLocked ? 'Unit Price (₹) — Fixed by Super Admin' : 'Unit Price (₹) *'}
                   type="number"
                   step="0.01"
                   min={0}
                   placeholder="0.00"
-                  value={unitPrice}
-                  onChange={(e) => setUnitPrice(parseNumInput(e.target.value, 0))}
+                  disabled={priceLocked}
+                  value={effectiveUnitPrice}
+                  onChange={(e) => {
+                    if (priceLocked) return;
+                    setUnitPrice(parseNumInput(e.target.value, 0));
+                  }}
                   required
                 />
                 <Input
@@ -678,7 +698,7 @@ export default function NewOrderPage() {
 
             <div className="space-y-2 border-t border-[#E2E8F0] pt-3 text-sm">
               <div className="flex justify-between text-[#64748B]">
-                <span>Subtotal ({Number(quantity) || 0} x {formatINR(Math.max(0, Number(unitPrice) || 0))})</span>
+                <span>Subtotal ({Number(quantity) || 0} x {formatINR(Math.max(0, Number(effectiveUnitPrice) || 0))})</span>
                 <span>{formatINR(totals.subtotal)}</span>
               </div>
               <div className="flex justify-between text-[#64748B]">

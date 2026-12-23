@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ArrowRight, CheckCircle2, Plus, Search, Trash2 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { Badge, Button, Card, CardHeader, EmptyState, Input, Select } from '@/components/ui';
+import { useAuth } from '@/context/AuthContext';
 import { useData } from '@/context/DataContext';
 import { saveServiceCatalog, uid } from '@/lib/firestore-service';
 import { formatINR, parseNumInput, type NumInput } from '@/lib/format';
@@ -16,6 +17,7 @@ import {
 } from '@/types/erp';
 
 export default function AddServicesPage() {
+  const { isSuperAdmin } = useAuth();
   const { settings } = useData();
   const catalog = useMemo(() => settings.productPricing || [], [settings.productPricing]);
 
@@ -128,6 +130,16 @@ export default function AddServicesPage() {
       return true;
     });
   }, [catalog, filterGroup, search]);
+
+  if (!isSuperAdmin) {
+    return (
+      <AppShell title="Add & Manage Services">
+        <Card className="p-8 text-center text-sm text-[#64748B]">
+          Only the Super Admin can add services or modify service rates.
+        </Card>
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell
