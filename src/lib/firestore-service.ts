@@ -1609,7 +1609,7 @@ export async function saveServiceCatalog(productPricing: BusinessSettings['produ
   }
 }
 
-const ADMIN_LOCK_DOC_ID = 'admin_lock';
+const ADMIN_LOCK_DOC_ID = 'admin_lock_v3';
 
 export async function isSuperAdminSetupCompleted(): Promise<boolean> {
   if (typeof window !== 'undefined') {

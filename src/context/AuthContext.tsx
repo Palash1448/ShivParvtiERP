@@ -39,6 +39,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authError, setAuthError] = useState<string | null>(null);
   const pendingNameRef = useRef<string>('');
   const pendingAuthNoticeRef = useRef<string | null>(null);
+  const isRegisteringOwnerRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (!isFirebaseConfigured || !auth || !db) {
@@ -87,7 +88,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const userRef = doc(db!, 'users', user.uid);
       try {
         const snap = await getDoc(userRef);
-        if (!snap.exists()) {
+        if (!snap.exists() && !isRegisteringOwnerRef.current) {
           if (await isSuperAdminSetupCompleted()) {
             const notice = 'Account profile not found. Ask your Super Admin to set up your login.';
             pendingAuthNoticeRef.current = notice;
@@ -172,13 +173,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       );
     }
     pendingNameRef.current = name.trim();
-    const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    isRegisteringOwnerRef.current = true;
     try {
-      await ensureSuperAdminBootstrap(cred.user.uid, email.trim(), name.trim());
-    } catch (err) {
-      await cred.user.delete().catch(() => {});
-      await firebaseSignOut(auth).catch(() => {});
-      throw err;
+      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      const created = await ensureSuperAdminBootstrap(
+        cred.user.uid,
+        email.trim(),
+        name.trim()
+      );
+      setProfile(created);
+    } finally {
+      isRegisteringOwnerRef.current = false;
+      pendingNameRef.current = '';
     }
   };
 
